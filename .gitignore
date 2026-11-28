@@ -57,3 +57,4 @@ docs/
 # Capacitor native generated builds (kept generated via npx cap add)
 android/
 ios/
+.neon
