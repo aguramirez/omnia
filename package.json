@@ -11,6 +11,7 @@
     "worker": "tsx src/server/index.ts",
     "worker:dev": "tsx watch src/server/index.ts",
     "db:generate": "prisma generate",
+    "seed": "tsx scripts/seed.ts",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",
     "db:studio": "prisma studio",
