@@ -1,0 +1,404 @@
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+enum Role {
+  SUPERADMIN
+  TENANT_OWNER
+  TENANT_ADMIN
+  TENANT_AGENT
+}
+
+enum ChannelType {
+  WHATSAPP
+  INSTAGRAM
+  TIKTOK
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum SenderType {
+  CONTACT
+  AI_BOT
+  HUMAN_AGENT
+  SYSTEM_CAMPAIGN
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELED
+}
+
+enum ConversationStatus {
+  OPEN
+  PENDING
+  RESOLVED
+}
+
+enum MessageCategory {
+  SERVICE
+  MARKETING
+  UTILITY
+  AUTHENTICATION
+}
+
+// ----------------------------------------------------
+// NÚCLEO MULTI-TENANT & USUARIOS
+// ----------------------------------------------------
+
+model Tenant {
+  id              String         @id @default(cuid())
+  name            String
+  slug            String         @unique
+  plan            String         @default("pro")
+  active          Boolean        @default(true)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  users           User[]
+  integrations    ChannelIntegration[]
+  contacts        Contact[]
+  contactTags     ContactTag[]
+  conversations   Conversation[]
+  flowDefinitions FlowDefinition[]
+  broadcasts      BroadcastCampaign[]
+  aiSettings      AiBotConfig?
+  knowledgeDocs   KnowledgeDocument[]
+  usageLogs       UsageDailyMetric[]
+  auditLogs       SuperadminAuditLog[]
+}
+
+model User {
+  id              String         @id @default(cuid())
+  tenantId        String?
+  tenant          Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  email           String         @unique
+  passwordHash    String
+  name            String
+  role            Role           @default(TENANT_AGENT)
+  avatarUrl       String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  assignedConversations Conversation[] @relation("AssignedAgent")
+  auditActions          SuperadminAuditLog[]
+}
+
+// ----------------------------------------------------
+// INTEGRACIONES DE REDES SOCIALES (OAUTH SEGURO)
+// ----------------------------------------------------
+
+model ChannelIntegration {
+  id                   String       @id @default(cuid())
+  tenantId             String
+  tenant               Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel              ChannelType
+  
+  // WhatsApp Meta Cloud API
+  wabaId               String?      // WhatsApp Business Account ID
+  phoneNumberId        String?      // Phone Number ID de la Cloud API
+  displayPhoneNumber   String?
+  qualityRating        String?      // GREEN, YELLOW, RED
+  messagingLimitTier   String?      // TIER_1K, TIER_10K, etc.
+  
+  // Instagram / Facebook Fan Page
+  facebookPageId       String?
+  instagramBusinessId  String?
+  instagramUsername    String?
+  
+  // TikTok Business Messaging
+  tiktokAdvertiserId   String?
+  tiktokBusinessId     String?
+  
+  // Credenciales cifradas (AES-256-GCM)
+  encryptedAccessToken String
+  tokenExpiresAt       DateTime?
+  webhookVerifyToken   String       @default(cuid())
+  
+  isActive             Boolean      @default(true)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@unique([tenantId, channel, phoneNumberId])
+  @@unique([tenantId, channel, instagramBusinessId])
+  @@index([tenantId])
+}
+
+// ----------------------------------------------------
+// CRM DE CONTACTOS, ETIQUETAS & AUDIENCIA
+// ----------------------------------------------------
+
+model Contact {
+  id                   String        @id @default(cuid())
+  tenantId             String
+  tenant               Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  firstName            String?
+  lastName             String?
+  phone                String?       // E.164 (+549...)
+  instagramHandle      String?
+  tiktokUsername       String?
+  email                String?
+  
+  isSubscribedMarketing Boolean      @default(true) // Control de Opt-Out
+  customAttributes     Json?         // { "ciudad": "Córdoba", "gasto_historico": 45000 }
+  
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  tags                 ContactTagPivot[]
+  conversations        Conversation[]
+  broadcastDeliveries  BroadcastRecipient[]
+
+  @@unique([tenantId, phone])
+  @@unique([tenantId, instagramHandle])
+  @@index([tenantId, phone])
+}
+
+model ContactTag {
+  id          String             @id @default(cuid())
+  tenantId    String
+  tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name        String             // "Compró en Hot Sale", "Pide Presupuesto", "VIP"
+  color       String             @default("#3b82f6")
+  createdAt   DateTime           @default(now())
+
+  contacts    ContactTagPivot[]
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+model ContactTagPivot {
+  contactId   String
+  tagId       String
+  contact     Contact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag         ContactTag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  assignedAt  DateTime           @default(now())
+
+  @@id([contactId, tagId])
+}
+
+// ----------------------------------------------------
+// BANDEJA MULTICANAL & MENSAJERÍA (TIPO CHATWOOT)
+// ----------------------------------------------------
+
+model Conversation {
+  id                String             @id @default(cuid())
+  tenantId          String
+  tenant            Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  contactId         String
+  contact           Contact            @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  channel           ChannelType
+  status            ConversationStatus @default(OPEN)
+  
+  isAiPaused        Boolean            @default(false) // Toggle de intervención humana
+  aiPausedUntil     DateTime?
+  
+  assignedUserId    String?
+  assignedUser      User?              @relation("AssignedAgent", fields: [assignedUserId], references: [id])
+  
+  lastActivityAt    DateTime           @default(now())
+  windowExpiresAt   DateTime?          // Ventana de 24 horas oficial
+  
+  messages          Message[]
+
+  @@index([tenantId, status, lastActivityAt])
+}
+
+model Message {
+  id                 String           @id @default(cuid())
+  conversationId     String
+  conversation       Conversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  direction          MessageDirection
+  senderType         SenderType
+  
+  content            String           @db.Text
+  mediaUrl           String?
+  mediaType          String?
+  
+  // Clasificación de costos
+  category           MessageCategory  @default(SERVICE)
+  platformMessageId  String?          // wamid.HBg...
+  deliveryStatus     String           @default("sent") // sent, delivered, read, failed
+  errorDetails       String?
+  
+  createdAt          DateTime         @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([platformMessageId])
+}
+
+// ----------------------------------------------------
+// CONSTRUCTOR VISUAL DE FLUJOS (REACT FLOW ENGINE)
+// ----------------------------------------------------
+
+model FlowDefinition {
+  id          String       @id @default(cuid())
+  tenantId    String
+  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel     ChannelType
+  title       String
+  triggerType String       // KEYWORD, REEL_COMMENT, STORY_REPLY, WELCOME
+  triggerData Json         // { "keywords": ["precio", "info", "catalogo"] }
+  
+  graphNodes  Json         // Serialización completa de nodos de React Flow
+  graphEdges  Json         // Conexiones de React Flow
+  
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([tenantId, channel, isActive])
+}
+
+// ----------------------------------------------------
+// ENVÍOS MASIVOS & ESTIMACIÓN DE COSTOS
+// ----------------------------------------------------
+
+model BroadcastCampaign {
+  id                   String              @id @default(cuid())
+  tenantId             String
+  tenant               Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name                 String
+  templateName         String
+  templateLanguage     String              @default("es_AR")
+  variablesPayload     Json?               // Variables {{1}}, {{2}}
+  
+  targetFilter         Json                // { "tagIds": ["cuid123"], "onlySubscribed": true }
+  status               BroadcastStatus     @default(DRAFT)
+  scheduledFor         DateTime?
+  
+  totalRecipients      Int                 @default(0)
+  successfulDeliveries Int                 @default(0)
+  failedDeliveries     Int                 @default(0)
+  
+  // Costos transparentes estimados y reales
+  estimatedCostUsd     Decimal             @db.Decimal(10, 4)
+  estimatedCostArs     Decimal             @db.Decimal(12, 2)
+  actualCostUsd        Decimal?            @db.Decimal(10, 4)
+  
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
+
+  recipients           BroadcastRecipient[]
+
+  @@index([tenantId, status])
+}
+
+model BroadcastRecipient {
+  id             String            @id @default(cuid())
+  broadcastId    String
+  broadcast      BroadcastCampaign @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  contactId      String
+  contact        Contact           @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  
+  platformMsgId  String?
+  status         String            @default("queued") // queued, sent, delivered, read, failed
+  costChargedUsd Decimal?          @db.Decimal(6, 4)
+  errorMessage   String?
+  sentAt         DateTime?
+
+  @@index([broadcastId, status])
+}
+
+// ----------------------------------------------------
+// INTELIGENCIA ARTIFICIAL & BASE DE CONOCIMIENTO
+// ----------------------------------------------------
+
+model AiBotConfig {
+  id                  String       @id @default(cuid())
+  tenantId            String       @unique
+  tenant              Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  
+  systemPrompt        String       @db.Text
+  modelProvider       String       @default("gemini-1.5-flash") // OpenAI / Gemini / Claude
+  temperature         Float        @default(0.3)
+  businessHoursStart  String?      // "09:00"
+  businessHoursEnd    String?      // "18:00"
+  offlineAutoReply    String?      @db.Text
+  handoffKeywords     String[]     // ["humano", "asesor", "operador"]
+  
+  isActive            Boolean      @default(true)
+  updatedAt           DateTime     @updatedAt
+}
+
+model KnowledgeDocument {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  title       String
+  fileUrl     String?
+  rawContent  String   @db.Text
+  chunkCount  Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId])
+}
+
+// ----------------------------------------------------
+// MÉTRICAS DIARIAS DE CONSUMO Y COSTOS EN TIEMPO REAL
+// ----------------------------------------------------
+
+model UsageDailyMetric {
+  id                     String    @id @default(cuid())
+  tenantId               String
+  tenant                 Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  date                   DateTime  @db.Date
+  
+  // WhatsApp Meta
+  waServiceDelivered     Int       @default(0) // Primeros 1000 gratis, luego USD 0.026
+  waMarketingDelivered   Int       @default(0) // USD 0.0618 (Tarifa AR)
+  waCostTotalUsd         Decimal   @default(0) @db.Decimal(10, 4)
+  
+  // Instagram & TikTok API (Costo API $0)
+  igCommentsProcessed    Int       @default(0)
+  igDirectsSent          Int       @default(0)
+  tiktokMessagesSent     Int       @default(0)
+  
+  // Consumo de Inteligencia Artificial
+  aiPromptTokens         Int       @default(0)
+  aiCompletionTokens     Int       @default(0)
+  aiCostTotalUsd         Decimal   @default(0) @db.Decimal(10, 4)
+  
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@unique([tenantId, date])
+  @@index([tenantId, date])
+}
+
+// ----------------------------------------------------
+// SUPERADMIN AUDITORÍA & ACCESO EXPLÍCITO A CLIENTES
+// ----------------------------------------------------
+
+model SuperadminAuditLog {
+  id                String    @id @default(cuid())
+  superadminUserId  String
+  superadmin        User      @relation(fields: [superadminUserId], references: [id])
+  targetTenantId    String
+  targetTenant      Tenant    @relation(fields: [targetTenantId], references: [id], onDelete: Cascade)
+  
+  action            String    // "IMPERSONATION_LOGIN", "MANUAL_FLOW_FIX", "BROADCAST_OVERRIDE"
+  justification     String    // Motivo del soporte acordado con el cliente
+  clientConsentRef  String    // Ticket ID o confirmación explícita del cliente
+  ipAddress         String
+  performedAt       DateTime  @default(now())
+
+  @@index([superadminUserId])
+  @@index([targetTenantId])
+}
