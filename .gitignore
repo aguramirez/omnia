@@ -38,6 +38,8 @@ secrets*
 *.md
 .omnia_specs/
 docs/
+.agents/
+skills-lock.json
 
 # OS and Editor files
 .DS_Store
