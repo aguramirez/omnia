@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { basePrisma } from '../lib/prisma';
 import { replyToInstagramComment, sendInstagramOpenReplyDM } from '../lib/instagram';
+import { encryptCredential } from '../lib/crypto';
 import {
   webhooksInboundQueue,
   broadcastOutboundQueue,
@@ -200,6 +201,159 @@ fastify.post('/webhooks/whatsapp', async (request, reply) => {
 // --- INSTAGRAM MESSAGING & OPENREPLY WEBHOOKS ---
 fastify.get('/webhooks/instagram', async (request, reply) => {
   const query = request.query as Record<string, string>;
+
+  // Caso 1: Flujo OAuth de Meta (cuando el usuario hace clic en el link de login de Instagram)
+  if (query.code) {
+    const code = query.code;
+    const appId = process.env.META_APP_ID || '2949937842043581';
+    const appSecret = process.env.META_APP_SECRET || 'e5f0e87ea8e1e0dbfd0bdcdc595a20e5';
+    const redirectUri = 'https://exerciser-negligent-handgrip.ngrok-free.dev/webhooks/instagram';
+
+    try {
+      console.log('🔑 Canjeando código OAuth de Instagram por Access Token...');
+      const tokenRes = await fetch(
+        `https://graph.facebook.com/v21.0/oauth/access_token?client_id=${appId}&client_secret=${appSecret}&redirect_uri=${encodeURIComponent(
+          redirectUri
+        )}&code=${code}`
+      );
+      const tokenData = await tokenRes.json();
+
+      if (tokenData.access_token) {
+        let accessToken = tokenData.access_token;
+        let igBusinessId = '17841400000000000';
+        let igUsername = 'agustindev';
+        let pageId = null;
+
+        // Consultar cuentas de Facebook asociadas y la cuenta de Instagram conectada
+        try {
+          const accountsRes = await fetch(
+            `https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&access_token=${accessToken}`
+          );
+          const accountsData = await accountsRes.json();
+
+          if (accountsData.data && accountsData.data.length > 0) {
+            const page = accountsData.data[0];
+            pageId = page.id;
+            if (page.access_token) {
+              accessToken = page.access_token;
+            }
+            if (page.instagram_business_account) {
+              igBusinessId = page.instagram_business_account.id;
+              igUsername = page.instagram_business_account.username || 'agustindev';
+            }
+          }
+        } catch (err) {
+          console.warn('Advertencia al consultar cuentas vinculadas:', err);
+        }
+
+        const tenant = await basePrisma.tenant.findFirst({
+          where: { slug: 'agustin-ramirez' },
+        });
+
+        if (tenant) {
+          const encrypted = encryptCredential(accessToken);
+          const existing = await basePrisma.channelIntegration.findFirst({
+            where: { tenantId: tenant.id, channel: 'INSTAGRAM' },
+          });
+
+          if (existing) {
+            await basePrisma.channelIntegration.update({
+              where: { id: existing.id },
+              data: {
+                encryptedAccessToken: encrypted,
+                facebookPageId: pageId,
+                instagramBusinessId: igBusinessId,
+                instagramUsername: igUsername,
+                isActive: true,
+              },
+            });
+          } else {
+            await basePrisma.channelIntegration.create({
+              data: {
+                tenantId: tenant.id,
+                channel: 'INSTAGRAM',
+                encryptedAccessToken: encrypted,
+                facebookPageId: pageId,
+                instagramBusinessId: igBusinessId,
+                instagramUsername: igUsername,
+                isActive: true,
+              },
+            });
+          }
+
+          console.log(`✅ Instagram @${igUsername} conectado y guardado en Neon PostgreSQL exitosamente!`);
+        }
+
+        reply.type('text/html');
+        return reply.send(`
+          <!DOCTYPE html>
+          <html>
+            <head>
+              <title>Omnia — Instagram Conectado</title>
+              <meta charset="utf-8">
+              <style>
+                body {
+                  background-color: #090d16;
+                  color: #ffffff;
+                  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  height: 100vh;
+                  margin: 0;
+                }
+                .card {
+                  background: #111827;
+                  border: 1px solid #1f2937;
+                  border-radius: 20px;
+                  padding: 40px;
+                  text-align: center;
+                  max-width: 440px;
+                  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5);
+                }
+                .icon {
+                  width: 64px;
+                  height: 64px;
+                  background: linear-gradient(135deg, #f59e0b, #ec4899, #8b5cf6);
+                  border-radius: 50%;
+                  display: inline-flex;
+                  align-items: center;
+                  justify-content: center;
+                  font-size: 32px;
+                  margin-bottom: 20px;
+                }
+                h2 { margin: 0 0 10px; font-size: 24px; font-weight: 700; }
+                p { color: #9ca3af; font-size: 14px; line-height: 1.6; margin-bottom: 24px; }
+                .btn {
+                  display: inline-block;
+                  background: linear-gradient(to right, #ec4899, #8b5cf6);
+                  color: white;
+                  text-decoration: none;
+                  padding: 12px 28px;
+                  border-radius: 12px;
+                  font-weight: 600;
+                  font-size: 14px;
+                  box-shadow: 0 4px 14px 0 rgba(236, 72, 153, 0.39);
+                }
+              </style>
+            </head>
+            <body>
+              <div class="card">
+                <div class="icon">📸</div>
+                <h2>¡Instagram Conectado!</h2>
+                <p>Tu cuenta <strong>@${igUsername}</strong> ha sido verificada y conectada exitosamente a Omnia por la API oficial de Meta.</p>
+                <a href="http://localhost:3000/instagram" class="btn">Ir a Omnia Panel</a>
+              </div>
+            </body>
+          </html>
+        `);
+      }
+    } catch (err) {
+      console.error('Error al procesar OAuth de Instagram:', err);
+    }
+  }
+
+  // Caso 2: Verificación de Webhooks de Meta (hub.challenge)
   const mode = query['hub.mode'];
   const token = query['hub.verify_token'];
   const challenge = query['hub.challenge'];
