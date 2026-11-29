@@ -88,6 +88,8 @@ fastify.post('/webhooks/whatsapp', async (request, reply) => {
   const signature = request.headers['x-hub-signature-256'] as string;
   const payload = request.body as any;
 
+  console.log('🔔 [WEBHOOK META] Recibido payload en /webhooks/whatsapp');
+
   // Persistir inmediatamente en Neon PostgreSQL
   try {
     const entry = payload?.entry?.[0];

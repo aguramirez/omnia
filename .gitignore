@@ -42,6 +42,7 @@ docs/
 skills-lock.json
 
 # OS and Editor files
+*.tsbuildinfo
 *.exe
 .DS_Store
 *.suo

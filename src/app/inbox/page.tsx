@@ -72,8 +72,12 @@ export default function InboxPage() {
 
   useEffect(() => {
     fetchConversations();
-    // Polling cada 3 segundos para refrescar nuevos mensajes
-    const interval = setInterval(fetchConversations, 3000);
+    // Refresco suave cada 12 segundos solo si la pestaña está activa
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchConversations();
+      }
+    }, 12000);
     return () => clearInterval(interval);
   }, [fetchConversations]);
 
