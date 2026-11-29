@@ -111,13 +111,17 @@ export async function sendInstagramOpenReplyDM({
   message: string;
   tenantId?: string;
 }) {
-  const { accessToken } = await getInstagramCredentials(tenantId);
+  const { accessToken, instagramBusinessId } = await getInstagramCredentials(tenantId);
   if (!accessToken) {
     console.warn('⚠️ No hay token de Instagram configurado. Simulando OpenReply DM:', message);
     return { success: true, simulated: true, id: `sim_dm_${Date.now()}` };
   }
 
-  const response = await fetch(`https://graph.facebook.com/v21.0/me/messages`, {
+  const endpoint = instagramBusinessId && !instagramBusinessId.startsWith('17841400000000000')
+    ? `https://graph.facebook.com/v21.0/${instagramBusinessId}/messages`
+    : `https://graph.facebook.com/v21.0/me/messages`;
+
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -154,13 +158,17 @@ export async function sendInstagramDirectMessage({
   message: string;
   tenantId?: string;
 }) {
-  const { accessToken } = await getInstagramCredentials(tenantId);
+  const { accessToken, instagramBusinessId } = await getInstagramCredentials(tenantId);
   if (!accessToken) {
     console.warn('⚠️ No hay token de Instagram configurado. Simulando Direct Message:', message);
     return { success: true, simulated: true, id: `sim_direct_${Date.now()}` };
   }
 
-  const response = await fetch(`https://graph.facebook.com/v21.0/me/messages`, {
+  const endpoint = instagramBusinessId && !instagramBusinessId.startsWith('17841400000000000')
+    ? `https://graph.facebook.com/v21.0/${instagramBusinessId}/messages`
+    : `https://graph.facebook.com/v21.0/me/messages`;
+
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
