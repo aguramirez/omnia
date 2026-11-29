@@ -19,6 +19,8 @@ import {
   RefreshCw,
   Smile,
   ShieldCheck,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 interface DBMessage {
@@ -55,9 +57,60 @@ export default function InboxPage() {
   const [isSending, setIsSending] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
   const [contactTyping, setContactTyping] = useState<Record<string, boolean>>({});
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<Socket | null>(null);
+  const soundEnabledRef = useRef<boolean>(true);
+
+  // Reproducir sonido de notificación sintetizado (Web Audio API)
+  const playNotificationChime = useCallback(() => {
+    if (!soundEnabledRef.current || typeof window === 'undefined') return;
+    try {
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextClass) return;
+      const ctx = new AudioContextClass();
+      const now = ctx.currentTime;
+
+      // Nota 1: Re 5 (587 Hz)
+      const osc1 = ctx.createOscillator();
+      const gain1 = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(587.33, now);
+      gain1.gain.setValueAtTime(0.18, now);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      osc1.connect(gain1);
+      gain1.connect(ctx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.12);
+
+      // Nota 2: La 5 (880 Hz)
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(880, now + 0.08);
+      gain2.gain.setValueAtTime(0.22, now + 0.08);
+      gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      osc2.connect(gain2);
+      gain2.connect(ctx.destination);
+      osc2.start(now + 0.08);
+      osc2.stop(now + 0.38);
+    } catch (e) {
+      console.warn('Audio notice:', e);
+    }
+  }, []);
+
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    soundEnabledRef.current = next;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('omnia_sound_notifications', String(next));
+    }
+    if (next) {
+      playNotificationChime();
+    }
+  };
 
   // 1. Cargar conversaciones reales de Neon (con Cache Local para carga instantánea 0ms)
   const fetchConversations = useCallback(async () => {
@@ -78,9 +131,19 @@ export default function InboxPage() {
     }
   }, [selectedId]);
 
-  // 2. Conectar WebSocket y Carga Inicial Instantánea desde Caché
+  // 2. Conectar WebSocket, Caché Local y Notificaciones
   useEffect(() => {
-    // Carga ultra-rápida desde caché local
+    // Carga de preferencia de sonido
+    if (typeof window !== 'undefined') {
+      const savedSound = localStorage.getItem('omnia_sound_notifications');
+      if (savedSound !== null) {
+        const isEnabled = savedSound === 'true';
+        setSoundEnabled(isEnabled);
+        soundEnabledRef.current = isEnabled;
+      }
+    }
+
+    // Carga ultra-rápida desde caché local (0ms)
     if (typeof window !== 'undefined') {
       try {
         const cached = localStorage.getItem('omnia_inbox_cache');
@@ -110,6 +173,11 @@ export default function InboxPage() {
 
     // Nuevo mensaje entrante o saliente
     socket.on('new_message', (data: { conversationId: string; message: DBMessage }) => {
+      // Reproducir sonido si el mensaje es entrante de cualquier red social
+      if (data?.message?.direction === 'INBOUND') {
+        playNotificationChime();
+      }
+
       setConversations((prev) => {
         const found = prev.find((c) => c.id === data.conversationId);
         if (!found) {
@@ -151,7 +219,7 @@ export default function InboxPage() {
     return () => {
       socket.disconnect();
     };
-  }, [fetchConversations]);
+  }, [fetchConversations, playNotificationChime]);
 
   const currentChat = conversations.find((c) => c.id === selectedId) || conversations[0];
 
@@ -161,12 +229,10 @@ export default function InboxPage() {
   };
 
   useEffect(() => {
-    // Scroll inmediato al cambiar de chat o al cargar
     scrollToBottom('auto');
   }, [selectedId]);
 
   useEffect(() => {
-    // Scroll suave al llegar nuevos mensajes o al activarse el typing
     scrollToBottom('smooth');
   }, [currentChat?.messages?.length, contactTyping[currentChat?.id]]);
 
@@ -226,7 +292,10 @@ export default function InboxPage() {
     switch (channel) {
       case 'INSTAGRAM':
         return {
-          chatBg: 'bg-gradient-to-b from-slate-950 via-purple-950/20 to-slate-950',
+          chatBg: 'bg-slate-950',
+          chatStyle: {
+            background: 'radial-gradient(circle at 50% 20%, rgba(131, 58, 180, 0.18) 0%, rgba(253, 29, 29, 0.08) 50%, rgba(0, 0, 0, 0.95) 100%)',
+          },
           headerBadge: 'bg-gradient-to-r from-amber-500 via-pink-500 to-purple-600 text-white font-bold',
           outboundBubble: 'bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-tr-none shadow-md',
           inboundBubble: 'bg-zinc-800/90 text-zinc-100 border border-white/10 rounded-tl-none shadow-sm',
@@ -239,6 +308,9 @@ export default function InboxPage() {
       case 'TIKTOK':
         return {
           chatBg: 'bg-[#010101]',
+          chatStyle: {
+            backgroundColor: '#050505',
+          },
           headerBadge: 'bg-zinc-900 border border-cyan-400/40 text-cyan-300 font-bold shadow-[0_0_10px_rgba(37,244,238,0.2)]',
           outboundBubble: 'bg-[#fe2c55] text-white rounded-tr-none shadow-md',
           inboundBubble: 'bg-zinc-900 text-zinc-100 border border-zinc-800 rounded-tl-none',
@@ -251,7 +323,13 @@ export default function InboxPage() {
       case 'WHATSAPP':
       default:
         return {
-          chatBg: "bg-[url('/whatsapp-bg.jpg')] bg-repeat bg-[length:420px] bg-slate-950/80 bg-blend-soft-light",
+          chatBg: 'bg-[#0b141a]',
+          chatStyle: {
+            backgroundImage: "url('/whatsapp-bg.jpg')",
+            backgroundRepeat: 'repeat',
+            backgroundSize: '410px',
+            backgroundColor: '#0b141a',
+          },
           headerBadge: 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold',
           outboundBubble: 'bg-[#005c4b] text-emerald-50 rounded-tr-none shadow-md border border-emerald-600/20',
           inboundBubble: 'bg-[#202c33] text-gray-100 rounded-tl-none shadow-md border border-white/5',
@@ -266,6 +344,10 @@ export default function InboxPage() {
 
   const theme = getThemeStyles();
   const isCurrentlyTyping = !!contactTyping[currentChat?.id];
+
+  // ¿El chat actual está pendiente de respuesta?
+  const currentChatLastMsg = currentChat?.messages?.[currentChat?.messages.length - 1];
+  const isCurrentChatUnreplied = !!currentChatLastMsg && currentChatLastMsg.direction === 'INBOUND';
 
   return (
     <div className="flex-1 flex h-[calc(100vh-4rem)] md:h-screen max-h-screen overflow-hidden">
@@ -285,13 +367,33 @@ export default function InboxPage() {
               </span>
             </div>
           </div>
-          <button
-            onClick={fetchConversations}
-            title="Sincronizar"
-            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <RefreshCw className="h-4 w-4" />
-          </button>
+
+          <div className="flex items-center gap-1.5">
+            {/* Botón de Sonido con Persistencia en LocalStorage */}
+            <button
+              onClick={toggleSound}
+              title={soundEnabled ? 'Notificaciones con sonido activadas (clic para silenciar)' : 'Sonido silenciado (clic para activar)'}
+              className={`p-2 rounded-lg transition-colors flex items-center gap-1 text-xs font-semibold ${
+                soundEnabled
+                  ? 'text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30'
+                  : 'text-muted-foreground hover:text-foreground bg-muted hover:bg-muted/80'
+              }`}
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-4 w-4 text-emerald-400" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-muted-foreground" />
+              )}
+            </button>
+
+            <button
+              onClick={fetchConversations}
+              title="Sincronizar"
+              className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* Lista con scroll propio */}
@@ -300,7 +402,7 @@ export default function InboxPage() {
             <div className="p-6 text-center text-xs text-muted-foreground space-y-2">
               <p>No hay conversaciones activas.</p>
               <p className="font-semibold text-foreground">
-                Escribe un mensaje abajo para chatear con tu WhatsApp real.
+                Escribe un mensaje abajo para chatear con tu WhatsApp real o Instagram.
               </p>
             </div>
           ) : (
@@ -310,13 +412,16 @@ export default function InboxPage() {
               const isSelected = selectedId === chat.id || (!selectedId && currentChat?.id === chat.id);
               const isTypingThisChat = !!contactTyping[chat.id];
 
+              // CONDICIÓN: El chat está "No respondido" si el último mensaje lo envió el contacto (INBOUND)
+              const isUnreplied = !!lastMsg && lastMsg.direction === 'INBOUND';
+
               return (
                 <button
                   key={chat.id}
                   onClick={() => setSelectedId(chat.id)}
-                  className={`w-full p-4 text-left flex items-start gap-3 transition-colors ${
+                  className={`w-full p-4 text-left flex items-start gap-3 transition-colors relative ${
                     isSelected ? 'bg-muted/80' : 'hover:bg-muted/40'
-                  }`}
+                  } ${isUnreplied ? 'border-l-4 border-l-emerald-500 bg-emerald-950/15' : ''}`}
                 >
                   <div className="relative flex-shrink-0">
                     <div className="h-10 w-10 rounded-full bg-secondary flex items-center justify-center font-bold text-sm">
@@ -331,8 +436,19 @@ export default function InboxPage() {
 
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between mb-1">
-                      <p className="font-semibold text-sm truncate">{contactName}</p>
-                      <span className="text-[11px] text-muted-foreground flex-shrink-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className={`text-sm truncate ${isUnreplied ? 'font-bold text-foreground' : 'font-semibold'}`}>
+                          {contactName}
+                        </p>
+                        {/* Punto brillante titilante para chats pendientes */}
+                        {isUnreplied && (
+                          <span className="relative flex h-2 w-2 shrink-0" title="Pendiente de respuesta">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                          </span>
+                        )}
+                      </div>
+                      <span className={`text-[11px] flex-shrink-0 ${isUnreplied ? 'text-emerald-400 font-bold' : 'text-muted-foreground'}`}>
                         {lastMsg ? new Date(lastMsg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
                       </span>
                     </div>
@@ -342,7 +458,7 @@ export default function InboxPage() {
                         escribiendo...
                       </p>
                     ) : (
-                      <p className="text-xs text-muted-foreground truncate">
+                      <p className={`text-xs truncate ${isUnreplied ? 'font-semibold text-foreground/90' : 'text-muted-foreground'}`}>
                         {lastMsg ? lastMsg.content : 'Sin mensajes'}
                       </p>
                     )}
@@ -351,6 +467,11 @@ export default function InboxPage() {
                       <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-secondary font-medium">
                         {chat.channel}
                       </span>
+                      {isUnreplied && (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          ● Sin responder
+                        </span>
+                      )}
                     </div>
                   </div>
                 </button>
@@ -384,6 +505,12 @@ export default function InboxPage() {
                 <span className={`px-2 py-0.5 rounded-full text-[10px] ${theme.headerBadge}`}>
                   {theme.label}
                 </span>
+                {isCurrentChatUnreplied && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    Pendiente de respuesta
+                  </span>
+                )}
               </div>
               
               {isCurrentlyTyping ? (
@@ -392,7 +519,7 @@ export default function InboxPage() {
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  {currentChat?.contact?.phone || '+54 9 388 505-6441'}
+                  {currentChat?.contact?.phone || currentChat?.contact?.instagramHandle || '+54 9 388 505-6441'}
                 </p>
               )}
             </div>
@@ -416,55 +543,52 @@ export default function InboxPage() {
         </div>
 
         {/* Área de Mensajes con Scroll Fijo y Fondo de WhatsApp Personalizado */}
-        <div className={`flex-1 overflow-y-auto min-h-0 p-4 md:p-6 space-y-3 relative ${theme.chatBg}`}>
-          {/* Badge de cifrado / canal */}
-          <div className="text-center my-2">
-            <span className="text-[11px] bg-card/80 backdrop-blur-sm border border-border/60 text-muted-foreground px-3 py-1 rounded-full shadow-sm inline-flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              Canal {channel} conectado a Neon PostgreSQL
-            </span>
-          </div>
-
-          {/* Renderizado de los mensajes */}
-          {currentChat && currentChat.messages && currentChat.messages.length > 0 ? (
-            currentChat.messages.map((msg) => {
-              const isOutbound = msg.direction === 'OUTBOUND';
-              const timeStr = new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-              return (
+        <div
+          className={`flex-1 overflow-y-auto p-4 md:p-6 space-y-3 relative ${theme.chatBg}`}
+          style={theme.chatStyle}
+        >
+          {currentChat?.messages?.map((msg) => {
+            const isOutbound = msg.direction === 'OUTBOUND';
+            return (
+              <div
+                key={msg.id}
+                className={`flex flex-col ${isOutbound ? 'items-end' : 'items-start'}`}
+              >
                 <div
-                  key={msg.id}
-                  className={`flex items-end gap-2 ${isOutbound ? 'justify-end' : 'justify-start'}`}
-                >
-                  <div className={`max-w-[85%] md:max-w-md lg:max-w-lg p-3 rounded-2xl text-sm leading-relaxed ${
+                  className={`max-w-[78%] md:max-w-md p-3 rounded-2xl text-sm transition-all duration-200 ${
                     isOutbound ? theme.outboundBubble : theme.inboundBubble
-                  }`}>
-                    {msg.senderType === 'AI_BOT' && (
-                      <div className="flex items-center gap-1 text-[11px] text-sky-300 font-semibold mb-1">
-                        <Sparkles className="h-3 w-3" /> Asistente IA
-                      </div>
+                  }`}
+                >
+                  <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                  <div
+                    className={`flex items-center justify-end gap-1 text-[10px] mt-1 ${
+                      isOutbound ? 'text-white/70' : 'text-gray-400'
+                    }`}
+                  >
+                    <span>
+                      {new Date(msg.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                    {isOutbound && (
+                      <CheckCheck
+                        className={`h-3.5 w-3.5 ${
+                          msg.deliveryStatus === 'read' ? 'text-sky-300' : 'text-white/70'
+                        }`}
+                      />
                     )}
-
-                    <p className="whitespace-pre-wrap break-words">{msg.content}</p>
-
-                    <div className={`flex items-center gap-1 text-[10px] mt-1 ${isOutbound ? 'justify-end text-white/70' : 'text-zinc-400'}`}>
-                      <span>{timeStr}</span>
-                      {isOutbound && <CheckCheck className="h-3.5 w-3.5 text-emerald-300" />}
-                    </div>
                   </div>
                 </div>
-              );
-            })
-          ) : (
-            <div className="text-center text-muted-foreground text-xs py-12">
-              No hay mensajes grabados todavía en este chat. Escribe abajo para enviar el primero a tu celular.
-            </div>
-          )}
+              </div>
+            );
+          })}
 
-          {/* Burbuja Animada de "Escribiendo..." con los 3 puntos rebotando */}
+          {/* Burbuja animada "Escribiendo..." estilo WhatsApp */}
           {isCurrentlyTyping && (
-            <div className="flex items-end gap-2 justify-start animate-fade-in">
-              <div className={`p-3.5 rounded-2xl ${theme.inboundBubble} flex items-center gap-1.5 shadow-md`}>
+            <div className="flex flex-col items-start animate-in fade-in slide-in-from-bottom-2 duration-200">
+              <div className={`p-3 rounded-2xl rounded-tl-none flex items-center gap-1.5 shadow-md ${theme.inboundBubble}`}>
+                <span className="text-xs text-muted-foreground mr-1">escribiendo</span>
                 <span className={`h-2 w-2 rounded-full ${theme.typingDot} animate-bounce [animation-delay:-0.3s]`} />
                 <span className={`h-2 w-2 rounded-full ${theme.typingDot} animate-bounce [animation-delay:-0.15s]`} />
                 <span className={`h-2 w-2 rounded-full ${theme.typingDot} animate-bounce`} />
@@ -472,48 +596,46 @@ export default function InboxPage() {
             </div>
           )}
 
-          {/* Referencia invisible para el auto-scroll */}
-          <div ref={messagesEndRef} className="h-1" />
+          {/* Ancla para el scroll automático */}
+          <div ref={messagesEndRef} />
         </div>
 
-        {/* Barra de Entrada Pinned (Fija en la parte inferior) */}
-        <div className="p-3 md:p-4 border-t border-border bg-card flex-shrink-0 z-10">
-          <form
-            onSubmit={handleSendMessage}
-            className="flex items-center gap-2 max-w-5xl mx-auto"
+        {/* Input Bar fijado abajo */}
+        <form
+          onSubmit={handleSendMessage}
+          className="p-3 md:p-4 bg-card/95 border-t border-border flex items-center gap-2 flex-shrink-0"
+        >
+          <button
+            type="button"
+            className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted"
+            title="Adjuntar archivo"
           >
-            <button
-              type="button"
-              className="p-2 text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-muted"
-            >
-              <Smile className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              className="p-2 text-muted-foreground hover:text-foreground transition-colors rounded-lg hover:bg-muted"
-            >
-              <Paperclip className="h-5 w-5" />
-            </button>
+            <Paperclip className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            className="p-2 text-muted-foreground hover:text-foreground rounded-lg hover:bg-muted"
+            title="Emojis"
+          >
+            <Smile className="h-5 w-5" />
+          </button>
 
-            <input
-              type="text"
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder={isSending ? "Enviando vía WhatsApp Cloud API..." : `Escribe un mensaje a ${getContactDisplayName(currentChat?.contact)}...`}
-              disabled={isSending}
-              className="flex-1 bg-background border border-border rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-foreground"
-            />
+          <input
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder={`Responder a ${currentChat ? getContactDisplayName(currentChat.contact) : 'contacto'} por ${theme.label}...`}
+            className="flex-1 bg-background border border-border rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary transition-colors text-foreground placeholder:text-muted-foreground"
+          />
 
-            <button
-              type="submit"
-              disabled={isSending || !inputText.trim()}
-              className={`h-10 px-5 rounded-xl font-semibold text-sm flex items-center gap-2 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${theme.sendBtn}`}
-            >
-              <Send className="h-4 w-4" />
-              <span>{isSending ? "Enviando..." : "Enviar"}</span>
-            </button>
-          </form>
-        </div>
+          <button
+            type="submit"
+            disabled={isSending || !inputText.trim()}
+            className={`p-2.5 rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center ${theme.sendBtn}`}
+          >
+            <Send className="h-4 w-4" />
+          </button>
+        </form>
       </div>
     </div>
   );
