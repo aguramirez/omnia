@@ -42,6 +42,7 @@ docs/
 skills-lock.json
 
 # OS and Editor files
+*.exe
 .DS_Store
 *.suo
 *.ntvs*

@@ -31,13 +31,13 @@ interface ChatItem {
 const mockConversations: ChatItem[] = [
   {
     id: 'conv-1',
-    name: 'Carolina Gómez',
+    name: 'Agustin Ramirez (Mi WhatsApp Real)',
     channel: 'WHATSAPP',
-    lastMessage: 'Hola! Quiero información sobre los planes mensuales',
-    time: '19:42',
-    unread: 2,
+    lastMessage: '¡Hola Agustín! Mensaje de prueba enviado exitosamente desde Omnia y Meta WhatsApp Cloud API.',
+    time: '23:47',
+    unread: 1,
     isAiPaused: false,
-    phoneOrHandle: '+54 9 11 4521-8890',
+    phoneOrHandle: '+54 9 388 505-6441',
   },
   {
     id: 'conv-2',
@@ -66,6 +66,39 @@ export default function InboxPage() {
   const [conversations, setConversations] = useState<ChatItem[]>(mockConversations);
   const [selectedId, setSelectedId] = useState<string>('conv-1');
   const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inputText.trim() || isSending) return;
+
+    const messageText = inputText;
+    setInputText('');
+    setIsSending(true);
+
+    try {
+      if (currentChat.channel === 'WHATSAPP') {
+        const res = await fetch('/api/messages/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: currentChat.phoneOrHandle,
+            text: messageText,
+            channel: 'WHATSAPP',
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          alert(`Error enviando por WhatsApp Cloud API: ${data.error}`);
+        }
+      }
+    } catch (err: any) {
+      alert(`Error de conexión: ${err.message}`);
+    } finally {
+      setIsSending(false);
+    }
+  };
 
   const currentChat = conversations.find((c) => c.id === selectedId) || conversations[0];
 
@@ -236,11 +269,7 @@ export default function InboxPage() {
         {/* Input Composer */}
         <div className="p-4 border-t border-border bg-card">
           <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!inputText.trim()) return;
-              setInputText('');
-            }}
+            onSubmit={handleSendMessage}
             className="flex items-center gap-2"
           >
             <button
@@ -253,15 +282,17 @@ export default function InboxPage() {
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder="Escribe una respuesta como agente o selecciona plantilla..."
+              placeholder={isSending ? "Enviando vía WhatsApp Cloud API..." : "Escribe una respuesta como agente o selecciona plantilla..."}
+              disabled={isSending}
               className="flex-1 bg-background border border-border rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
             <button
               type="submit"
-              className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm flex items-center gap-2 hover:bg-primary/90 transition-colors shadow-sm"
+              disabled={isSending}
+              className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-semibold text-sm flex items-center gap-2 hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-50"
             >
               <Send className="h-4 w-4" />
-              <span>Enviar</span>
+              <span>{isSending ? "Enviando..." : "Enviar"}</span>
             </button>
           </form>
         </div>
