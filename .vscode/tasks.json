@@ -1,0 +1,55 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "1. Frontend (Next.js)",
+      "type": "shell",
+      "command": "npm run dev",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "group": "omnia-suite",
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "2. Worker (Fastify & Webhooks)",
+      "type": "shell",
+      "command": "npm run worker:dev",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "group": "omnia-suite",
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "3. Ngrok Tunnel (Dominio Fijo)",
+      "type": "shell",
+      "command": "npx ngrok http 4000 --url=https://exerciser-negligent-handgrip.ngrok-free.dev",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": {
+        "group": "omnia-suite",
+        "reveal": "always",
+        "panel": "new"
+      }
+    },
+    {
+      "label": "Iniciar Omnia Completo",
+      "dependsOn": [
+        "1. Frontend (Next.js)",
+        "2. Worker (Fastify & Webhooks)",
+        "3. Ngrok Tunnel (Dominio Fijo)"
+      ],
+      "dependsOrder": "parallel",
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}

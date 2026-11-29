@@ -53,6 +53,7 @@ skills-lock.json
 .idea/
 .vscode/*
 !.vscode/extensions.json
+!.vscode/tasks.json
 
 # Vercel & Railway local artifacts
 .vercel

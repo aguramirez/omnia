@@ -25,8 +25,6 @@ export async function GET() {
       orderBy: { lastActivityAt: 'desc' },
     });
 
-    console.log(`⚡ [INBOX SYNC] Sincronización OK (${conversations.length} chats)`);
-
     return NextResponse.json({ conversations });
   } catch (error: any) {
     console.error('Error fetching conversations:', error);
