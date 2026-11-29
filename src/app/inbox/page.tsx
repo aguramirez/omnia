@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   MessageSquare,
   Bot,
@@ -14,84 +14,97 @@ import {
   Clock,
   Sparkles,
   Paperclip,
+  Check,
+  CheckCheck,
+  RefreshCw,
 } from 'lucide-react';
 
-interface ChatItem {
+interface DBMessage {
   id: string;
-  name: string;
-  channel: 'WHATSAPP' | 'INSTAGRAM' | 'TIKTOK';
-  lastMessage: string;
-  time: string;
-  unread: number;
-  isAiPaused: boolean;
-  assignedTo?: string;
-  phoneOrHandle: string;
+  direction: 'INBOUND' | 'OUTBOUND';
+  senderType: 'CONTACT' | 'AI_BOT' | 'HUMAN_AGENT' | 'SYSTEM_CAMPAIGN';
+  content: string;
+  createdAt: string;
+  deliveryStatus: string;
 }
 
-const mockConversations: ChatItem[] = [
-  {
-    id: 'conv-1',
-    name: 'Agustin Ramirez (Mi WhatsApp Real)',
-    channel: 'WHATSAPP',
-    lastMessage: '¡Hola Agustín! Mensaje de prueba enviado exitosamente desde Omnia y Meta WhatsApp Cloud API.',
-    time: '23:47',
-    unread: 1,
-    isAiPaused: false,
-    phoneOrHandle: '+54 9 388 505-6441',
-  },
-  {
-    id: 'conv-2',
-    name: 'martina_style',
-    channel: 'INSTAGRAM',
-    lastMessage: 'Te dejé un comentario en el reel del nuevo producto!',
-    time: '19:15',
-    unread: 0,
-    isAiPaused: true,
-    assignedTo: 'Agustín (Tú)',
-    phoneOrHandle: '@martina_style',
-  },
-  {
-    id: 'conv-3',
-    name: 'lucas_tech22',
-    channel: 'TIKTOK',
-    lastMessage: 'Tienen soporte para integración con tienda online?',
-    time: '18:50',
-    unread: 0,
-    isAiPaused: false,
-    phoneOrHandle: '@lucas_tech22',
-  },
-];
+interface DBConversation {
+  id: string;
+  channel: 'WHATSAPP' | 'INSTAGRAM' | 'TIKTOK';
+  status: 'OPEN' | 'PENDING' | 'RESOLVED';
+  isAiPaused: boolean;
+  lastActivityAt: string;
+  contact: {
+    id: string;
+    phone?: string;
+    firstName?: string;
+    lastName?: string;
+    instagramHandle?: string;
+    tiktokUsername?: string;
+  };
+  messages: DBMessage[];
+}
 
 export default function InboxPage() {
-  const [conversations, setConversations] = useState<ChatItem[]>(mockConversations);
-  const [selectedId, setSelectedId] = useState<string>('conv-1');
+  const [conversations, setConversations] = useState<DBConversation[]>([]);
+  const [selectedId, setSelectedId] = useState<string>('');
   const [inputText, setInputText] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  // Cargar conversaciones reales desde Neon PostgreSQL
+  const fetchConversations = useCallback(async () => {
+    try {
+      const res = await fetch('/api/conversations');
+      const data = await res.json();
+      if (res.ok && data.conversations) {
+        setConversations(data.conversations);
+        if (!selectedId && data.conversations.length > 0) {
+          setSelectedId(data.conversations[0].id);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching conversations:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [selectedId]);
+
+  useEffect(() => {
+    fetchConversations();
+    // Polling cada 3 segundos para refrescar nuevos mensajes
+    const interval = setInterval(fetchConversations, 3000);
+    return () => clearInterval(interval);
+  }, [fetchConversations]);
+
+  const currentChat = conversations.find((c) => c.id === selectedId) || conversations[0];
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim() || isSending) return;
 
     const messageText = inputText;
+    const recipientPhone = currentChat?.contact?.phone || '5493885056441';
+
     setInputText('');
     setIsSending(true);
 
     try {
-      if (currentChat.channel === 'WHATSAPP') {
-        const res = await fetch('/api/messages/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: currentChat.phoneOrHandle,
-            text: messageText,
-            channel: 'WHATSAPP',
-          }),
-        });
+      const res = await fetch('/api/messages/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          to: recipientPhone,
+          text: messageText,
+          channel: currentChat?.channel || 'WHATSAPP',
+        }),
+      });
 
-        const data = await res.json();
-        if (!res.ok) {
-          alert(`Error enviando por WhatsApp Cloud API: ${data.error}`);
-        }
+      const data = await res.json();
+      if (!res.ok) {
+        alert(`Error enviando por WhatsApp Cloud API: ${data.error}`);
+      } else {
+        await fetchConversations();
       }
     } catch (err: any) {
       alert(`Error de conexión: ${err.message}`);
@@ -100,17 +113,7 @@ export default function InboxPage() {
     }
   };
 
-  const currentChat = conversations.find((c) => c.id === selectedId) || conversations[0];
-
-  const toggleAi = (id: string) => {
-    setConversations((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, isAiPaused: !item.isAiPaused } : item
-      )
-    );
-  };
-
-  const getChannelIcon = (channel: ChatItem['channel']) => {
+  const getChannelIcon = (channel: string) => {
     switch (channel) {
       case 'WHATSAPP':
         return <Phone className="h-3.5 w-3.5 text-emerald-400" />;
@@ -118,7 +121,15 @@ export default function InboxPage() {
         return <Instagram className="h-3.5 w-3.5 text-pink-400" />;
       case 'TIKTOK':
         return <Video className="h-3.5 w-3.5 text-sky-400" />;
+      default:
+        return <MessageSquare className="h-3.5 w-3.5 text-emerald-400" />;
     }
+  };
+
+  const getContactDisplayName = (contact?: DBConversation['contact']) => {
+    if (!contact) return 'Contacto Desconocido';
+    const name = `${contact.firstName || ''} ${contact.lastName || ''}`.trim();
+    return name || contact.phone || contact.instagramHandle || 'Contacto';
   };
 
   return (
@@ -128,57 +139,76 @@ export default function InboxPage() {
         <div className="p-4 border-b border-border flex items-center justify-between">
           <h2 className="font-bold text-lg flex items-center gap-2">
             <MessageSquare className="h-5 w-5 text-primary" />
-            Bandeja de Entrada
+            Bandeja en Vivo
           </h2>
-          <span className="text-xs bg-muted px-2 py-0.5 rounded-full font-semibold">
-            {conversations.length} activas
-          </span>
+          <button
+            onClick={fetchConversations}
+            className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>{conversations.length} activas</span>
+          </button>
         </div>
 
         <div className="divide-y divide-border/60 overflow-y-auto flex-1">
-          {conversations.map((chat) => (
-            <button
-              key={chat.id}
-              onClick={() => setSelectedId(chat.id)}
-              className={`w-full p-4 text-left flex items-start gap-3 transition-colors ${
-                selectedId === chat.id ? 'bg-muted/80' : 'hover:bg-muted/40'
-              }`}
-            >
-              <div className="relative">
-                <div className="h-10 w-10 rounded-full bg-secondary flex items-center justify-center font-bold text-sm">
-                  {chat.name.slice(0, 2).toUpperCase()}
-                </div>
-                <div className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-card border border-border">
-                  {getChannelIcon(chat.channel)}
-                </div>
-              </div>
+          {conversations.length === 0 ? (
+            <div className="p-6 text-center text-xs text-muted-foreground space-y-2">
+              <p>No hay conversaciones aún en Neon.</p>
+              <p className="font-semibold text-foreground">
+                Escribe un mensaje en el campo inferior para iniciar el chat con tu WhatsApp real (+54 9 388 505-6441).
+              </p>
+            </div>
+          ) : (
+            conversations.map((chat) => {
+              const lastMsg = chat.messages?.[chat.messages.length - 1];
+              const contactName = getContactDisplayName(chat.contact);
 
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between mb-1">
-                  <p className="font-semibold text-sm truncate">{chat.name}</p>
-                  <span className="text-[11px] text-muted-foreground">{chat.time}</span>
-                </div>
-                <p className="text-xs text-muted-foreground truncate">{chat.lastMessage}</p>
-                
-                <div className="flex items-center gap-2 mt-2">
-                  {chat.isAiPaused ? (
-                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-medium border border-amber-500/20">
-                      <User className="h-2.5 w-2.5" /> Asesor
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 font-medium border border-sky-500/20">
-                      <Bot className="h-2.5 w-2.5" /> IA Activa
-                    </span>
-                  )}
-                  {chat.unread > 0 && (
-                    <span className="ml-auto text-[10px] bg-primary text-primary-foreground font-bold px-1.5 py-0.2 rounded-full">
-                      {chat.unread}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </button>
-          ))}
+              return (
+                <button
+                  key={chat.id}
+                  onClick={() => setSelectedId(chat.id)}
+                  className={`w-full p-4 text-left flex items-start gap-3 transition-colors ${
+                    (selectedId === chat.id || (!selectedId && currentChat?.id === chat.id))
+                      ? 'bg-muted/80'
+                      : 'hover:bg-muted/40'
+                  }`}
+                >
+                  <div className="relative">
+                    <div className="h-10 w-10 rounded-full bg-secondary flex items-center justify-center font-bold text-sm">
+                      {contactName.slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="absolute -bottom-1 -right-1 p-0.5 rounded-full bg-card border border-border">
+                      {getChannelIcon(chat.channel)}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between mb-1">
+                      <p className="font-semibold text-sm truncate">{contactName}</p>
+                      <span className="text-[11px] text-muted-foreground">
+                        {lastMsg ? new Date(lastMsg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground truncate">
+                      {lastMsg ? lastMsg.content : 'Sin mensajes'}
+                    </p>
+
+                    <div className="flex items-center gap-2 mt-2">
+                      {chat.isAiPaused ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-medium border border-amber-500/20">
+                          <User className="h-2.5 w-2.5" /> Asesor
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-400 font-medium border border-sky-500/20">
+                          <Bot className="h-2.5 w-2.5" /> IA Activa
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              );
+            })
+          )}
         </div>
       </div>
 
@@ -188,43 +218,26 @@ export default function InboxPage() {
         <div className="h-16 px-6 border-b border-border bg-card flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="h-9 w-9 rounded-full bg-secondary flex items-center justify-center font-semibold text-sm">
-              {currentChat.name.slice(0, 2).toUpperCase()}
+              {currentChat ? getContactDisplayName(currentChat.contact).slice(0, 2).toUpperCase() : 'AR'}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="font-bold text-sm">{currentChat.name}</h3>
-                {getChannelIcon(currentChat.channel)}
+                <h3 className="font-bold text-sm">
+                  {currentChat ? getContactDisplayName(currentChat.contact) : 'Agustin Ramirez (+54 9 388 505-6441)'}
+                </h3>
+                {getChannelIcon(currentChat?.channel || 'WHATSAPP')}
               </div>
-              <p className="text-xs text-muted-foreground">{currentChat.phoneOrHandle}</p>
+              <p className="text-xs text-muted-foreground">
+                {currentChat?.contact?.phone || '+54 9 388 505-6441'}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            {/* 24-hour window tag */}
             <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-muted text-muted-foreground">
               <Clock className="h-3.5 w-3.5" />
-              <span>Ventana 24h: 22h restantes</span>
+              <span>Ventana Meta 24h Activa</span>
             </div>
-
-            {/* AI Pause Toggle Button */}
-            <button
-              onClick={() => toggleAi(currentChat.id)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border ${
-                currentChat.isAiPaused
-                  ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
-                  : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
-              }`}
-            >
-              {currentChat.isAiPaused ? (
-                <>
-                  <PlayCircle className="h-3.5 w-3.5" /> Reanudar IA
-                </>
-              ) : (
-                <>
-                  <PauseCircle className="h-3.5 w-3.5" /> Pausar IA (Tomar control)
-                </>
-              )}
-            </button>
           </div>
         </div>
 
@@ -232,36 +245,48 @@ export default function InboxPage() {
         <div className="flex-1 p-6 overflow-y-auto space-y-4">
           <div className="text-center my-2">
             <span className="text-[11px] bg-muted/60 text-muted-foreground px-3 py-1 rounded-full">
-              Canal {currentChat.channel} verificado — Sesión iniciada
+              Canal WhatsApp Cloud API sincronizado con Neon PostgreSQL
             </span>
           </div>
 
-          <div className="flex items-start gap-2.5">
-            <div className="h-8 w-8 rounded-full bg-secondary flex items-center justify-center text-xs font-bold">
-              {currentChat.name.slice(0, 2)}
-            </div>
-            <div className="max-w-md p-3.5 rounded-2xl rounded-tl-none bg-card border border-border text-sm shadow-sm">
-              <p>{currentChat.lastMessage}</p>
-              <span className="text-[10px] text-muted-foreground block mt-1">19:42</span>
-            </div>
-          </div>
+          {currentChat && currentChat.messages && currentChat.messages.length > 0 ? (
+            currentChat.messages.map((msg) => {
+              const isOutbound = msg.direction === 'OUTBOUND';
+              const timeStr = new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-          {!currentChat.isAiPaused && (
-            <div className="flex items-start gap-2.5 flex-row-reverse">
-              <div className="h-8 w-8 rounded-full bg-sky-500/20 text-sky-400 flex items-center justify-center">
-                <Bot className="h-4 w-4" />
-              </div>
-              <div className="max-w-md p-3.5 rounded-2xl rounded-tr-none bg-primary text-primary-foreground text-sm shadow-sm">
-                <div className="flex items-center gap-1 text-[11px] text-primary-foreground/80 font-semibold mb-1">
-                  <Sparkles className="h-3 w-3" /> Asistente IA (Omnia RAG)
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex items-start gap-2.5 ${isOutbound ? 'flex-row-reverse' : ''}`}
+                >
+                  <div className={`h-8 w-8 rounded-full flex items-center justify-center text-xs font-bold ${
+                    isOutbound ? 'bg-primary/20 text-primary' : 'bg-secondary'
+                  }`}>
+                    {isOutbound ? (msg.senderType === 'AI_BOT' ? <Bot className="h-4 w-4 text-sky-400" /> : 'TÚ') : 'AR'}
+                  </div>
+
+                  <div className={`max-w-md p-3.5 rounded-2xl text-sm shadow-sm ${
+                    isOutbound
+                      ? 'bg-primary text-primary-foreground rounded-tr-none'
+                      : 'bg-card border border-border text-foreground rounded-tl-none'
+                  }`}>
+                    {msg.senderType === 'AI_BOT' && (
+                      <div className="flex items-center gap-1 text-[11px] text-primary-foreground/80 font-semibold mb-1">
+                        <Sparkles className="h-3 w-3" /> Asistente IA
+                      </div>
+                    )}
+                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                    <div className={`flex items-center gap-1 text-[10px] mt-1 ${isOutbound ? 'justify-end text-primary-foreground/70' : 'text-muted-foreground'}`}>
+                      <span>{timeStr}</span>
+                      {isOutbound && <CheckCheck className="h-3 w-3" />}
+                    </div>
+                  </div>
                 </div>
-                <p>
-                  ¡Hola Carolina! Tenemos tres planes diseñados para tu escala: Starter, Pro y Enterprise con soporte multicanal completo. ¿Te gustaría agendar una demo o ver el tarifario?
-                </p>
-                <span className="text-[10px] text-primary-foreground/70 block text-right mt-1">
-                  19:43 · Entregado
-                </span>
-              </div>
+              );
+            })
+          ) : (
+            <div className="text-center text-muted-foreground text-xs py-12">
+              No hay mensajes grabados todavía en este chat. Escribe abajo para enviar el primero a tu celular.
             </div>
           )}
         </div>
@@ -282,7 +307,7 @@ export default function InboxPage() {
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
-              placeholder={isSending ? "Enviando vía WhatsApp Cloud API..." : "Escribe una respuesta como agente o selecciona plantilla..."}
+              placeholder={isSending ? "Enviando vía WhatsApp Cloud API..." : "Escribe un mensaje real a tu WhatsApp (+54 9 388 505-6441)..."}
               disabled={isSending}
               className="flex-1 bg-background border border-border rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
             />
