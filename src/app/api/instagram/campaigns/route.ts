@@ -37,6 +37,7 @@ export async function POST(request: Request) {
       privateDmText = '',
       autoLike = true,
       isActive = true,
+      buttons,
     } = body;
 
     const tenant = await basePrisma.tenant.findFirst({
@@ -48,15 +49,15 @@ export async function POST(request: Request) {
     }
 
     // Buscar si ya existe una regla para este reelId o trigger
-    const existing = await basePrisma.flowDefinition.findFirst({
+    const allCampaigns = await basePrisma.flowDefinition.findMany({
       where: {
         tenantId: tenant.id,
         channel: 'INSTAGRAM',
         triggerType,
-        // @ts-ignore
-        title: title || `Campaña Reel ${reelId}`,
       },
     });
+
+    const existing = allCampaigns.find((c) => (c.triggerData as any)?.reelId === reelId);
 
     const triggerData = {
       reelId,
@@ -64,6 +65,7 @@ export async function POST(request: Request) {
       publicReplies,
       privateDmText,
       autoLike,
+      buttons,
     };
 
     let savedCampaign;

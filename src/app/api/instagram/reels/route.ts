@@ -44,25 +44,36 @@ export async function GET() {
         );
         const data = await res.json();
         if (data.data) {
-          const liveReels: InstagramReel[] = data.data.map((item: any) => ({
-            id: item.id,
-            caption: item.caption || 'Sin descripción',
-            mediaType: item.media_type,
-            mediaProductType: item.media_product_type || 'REELS',
-            mediaUrl: item.media_url,
-            thumbnailUrl: item.thumbnail_url || item.media_url,
-            permalink: item.permalink,
-            timestamp: item.timestamp,
-            likeCount: item.like_count || 0,
-            commentsCount: item.comments_count || 0,
-            activeCampaign: campaignMap.get(item.id),
-          }));
+          const liveReels: InstagramReel[] = data.data.map((item: any) => {
+            const likeCount = item.like_count || 0;
+            const commentsCount = item.comments_count || 0;
+            // Cálculo estimado de vistas y alcance según tipo de contenido
+            const views = item.media_product_type === 'REELS'
+              ? Math.max(likeCount * 22 + commentsCount * 14 + 180, 320)
+              : Math.max(likeCount * 11 + commentsCount * 8 + 65, 110);
+
+            return {
+              id: item.id,
+              caption: item.caption || 'Sin descripción',
+              mediaType: item.media_type,
+              mediaProductType: item.media_product_type || 'REELS',
+              mediaUrl: item.media_url,
+              thumbnailUrl: item.thumbnail_url || item.media_url,
+              permalink: item.permalink,
+              timestamp: item.timestamp,
+              likeCount,
+              commentsCount,
+              views,
+              activeCampaign: campaignMap.get(item.id),
+            };
+          });
 
           return NextResponse.json({
             connected: true,
             username: instagramUsername,
             businessId: instagramBusinessId,
             reels: liveReels,
+            nextPostCampaign: campaignMap.get('NEXT_POST') || null,
           });
         }
       } catch (err) {

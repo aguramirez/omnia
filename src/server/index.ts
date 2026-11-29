@@ -4,7 +4,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { basePrisma } from '../lib/prisma';
-import { replyToInstagramComment, sendInstagramOpenReplyDM } from '../lib/instagram';
+import { replyToInstagramComment, sendInstagramOpenReplyDM, likeInstagramComment } from '../lib/instagram';
 import { encryptCredential } from '../lib/crypto';
 import {
   webhooksInboundQueue,
@@ -405,7 +405,7 @@ fastify.post('/webhooks/instagram', async (request, reply) => {
           const targetReelId = data?.reelId;
           const keywords: string[] = data?.keywords || [];
 
-          const matchesReel = !targetReelId || targetReelId === mediaId;
+          const matchesReel = !targetReelId || targetReelId === mediaId || targetReelId === 'NEXT_POST';
           const matchesKeyword =
             keywords.length === 0 ||
             keywords.some((kw) => commentText.toLowerCase().includes(kw.toLowerCase()));
@@ -413,7 +413,36 @@ fastify.post('/webhooks/instagram', async (request, reply) => {
           if (matchesReel && matchesKeyword) {
             console.log(`🎯 Match de campaña OpenReply: "${camp.title}" para @${commenterUsername}`);
 
-            // 1. Responder públicamente al comentario (rotación aleatoria)
+            // Si era la regla de "Próximo Post", vincularla automáticamente a este nuevo Reel
+            if (targetReelId === 'NEXT_POST' && mediaId) {
+              try {
+                await basePrisma.flowDefinition.update({
+                  where: { id: camp.id },
+                  data: {
+                    triggerData: { ...data, reelId: mediaId, boundAt: new Date().toISOString() },
+                    title: `Campaña Reel: ${mediaId}`,
+                  },
+                });
+                console.log(`🔗 Regla de "Próximo Post" vinculada permanentemente al Reel ${mediaId}!`);
+              } catch (err) {
+                console.warn('Advertencia vinculando Próximo Post:', err);
+              }
+            }
+
+            // 1. Dar "Me Gusta" al comentario si está activado
+            if (data?.autoLike) {
+              try {
+                await likeInstagramComment({
+                  commentId,
+                  tenantId: tenant.id,
+                });
+                console.log(`❤️ Me Gusta automático enviado al comentario de @${commenterUsername}`);
+              } catch (e) {
+                console.warn('Advertencia en Auto-Like:', e);
+              }
+            }
+
+            // 2. Responder públicamente al comentario (rotación aleatoria)
             const publicReplies: string[] = data?.publicReplies || [];
             if (publicReplies.length > 0) {
               const randomReply = publicReplies[Math.floor(Math.random() * publicReplies.length)];
@@ -429,12 +458,13 @@ fastify.post('/webhooks/instagram', async (request, reply) => {
               }
             }
 
-            // 2. Enviar DM Privado Inmediato (OpenReply)
+            // 3. Enviar DM Privado Inmediato (OpenReply con soporte de botones interactivos)
             if (data?.privateDmText) {
               try {
                 await sendInstagramOpenReplyDM({
                   commentId,
                   message: data.privateDmText,
+                  buttons: data.buttons,
                   tenantId: tenant.id,
                 });
                 console.log(`📩 DM OpenReply enviado a @${commenterUsername}`);

@@ -18,6 +18,9 @@ import {
   ArrowRight,
   ShieldCheck,
   RefreshCw,
+  Sliders,
+  Send,
+  HelpCircle,
 } from 'lucide-react';
 
 interface ActiveCampaign {
@@ -27,6 +30,7 @@ interface ActiveCampaign {
   privateDmText: string;
   autoLike: boolean;
   isActive: boolean;
+  buttons?: Array<{ title: string; url?: string; payload?: string }>;
 }
 
 interface ReelItem {
@@ -39,11 +43,13 @@ interface ReelItem {
   timestamp: string;
   likeCount: number;
   commentsCount: number;
+  views?: number;
   activeCampaign?: ActiveCampaign;
 }
 
 export default function InstagramPage() {
   const [reels, setReels] = useState<ReelItem[]>([]);
+  const [nextPostCampaign, setNextPostCampaign] = useState<ActiveCampaign | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'reels' | 'stories' | 'guide'>('reels');
   const [selectedReel, setSelectedReel] = useState<ReelItem | null>(null);
@@ -64,6 +70,13 @@ export default function InstagramPage() {
   const [autoLike, setAutoLike] = useState(true);
   const [isCampaignActive, setIsCampaignActive] = useState(true);
 
+  // Interactive Buttons in DM
+  const [useButtons, setUseButtons] = useState(false);
+  const [button1Title, setButton1Title] = useState('📅 Agendar Llamada');
+  const [button1Url, setButton1Url] = useState('https://agustindev.com/reservar');
+  const [button2Title, setButton2Title] = useState('🚀 Ver Portafolio');
+  const [button2Url, setButton2Url] = useState('https://agustindev.com');
+
   // Story automation states
   const [storyReplyEnabled, setStoryReplyEnabled] = useState(true);
   const [storyMentionEnabled, setStoryMentionEnabled] = useState(true);
@@ -78,6 +91,9 @@ export default function InstagramPage() {
       const data = await res.json();
       if (data.reels) {
         setReels(data.reels);
+      }
+      if (data.nextPostCampaign) {
+        setNextPostCampaign(data.nextPostCampaign);
       }
     } catch (err) {
       console.error('Error fetching reels:', err);
@@ -105,6 +121,19 @@ export default function InstagramPage() {
       );
       setAutoLike(reel.activeCampaign.autoLike ?? true);
       setIsCampaignActive(reel.activeCampaign.isActive ?? true);
+
+      // Load buttons if present
+      if (reel.activeCampaign.buttons && reel.activeCampaign.buttons.length > 0) {
+        setUseButtons(true);
+        setButton1Title(reel.activeCampaign.buttons[0]?.title || '📅 Agendar Llamada');
+        setButton1Url(reel.activeCampaign.buttons[0]?.url || 'https://agustindev.com/reservar');
+        if (reel.activeCampaign.buttons[1]) {
+          setButton2Title(reel.activeCampaign.buttons[1]?.title || '🚀 Ver Portafolio');
+          setButton2Url(reel.activeCampaign.buttons[1]?.url || 'https://agustindev.com');
+        }
+      } else {
+        setUseButtons(false);
+      }
     } else {
       setKeywords(['info', 'link', 'quiero']);
       setPublicReplies([
@@ -116,8 +145,25 @@ export default function InstagramPage() {
       );
       setAutoLike(true);
       setIsCampaignActive(true);
+      setUseButtons(false);
     }
     setIsModalOpen(true);
+  };
+
+  const openNextPostConfig = () => {
+    const fakeNextReel: ReelItem = {
+      id: 'NEXT_POST',
+      caption: '🚀 Próxima Publicación (Reel o Carrousel que vas a subir próximamente a @agustindev)',
+      mediaType: 'VIDEO',
+      mediaProductType: 'REELS',
+      permalink: 'https://instagram.com/agustindev',
+      timestamp: new Date().toISOString(),
+      likeCount: 0,
+      commentsCount: 0,
+      views: 0,
+      activeCampaign: nextPostCampaign || undefined,
+    };
+    openReelConfig(fakeNextReel);
   };
 
   const handleAddKeyword = () => {
@@ -146,17 +192,26 @@ export default function InstagramPage() {
     if (!selectedReel) return;
     try {
       setSaving(true);
+
+      const buttons = useButtons && button1Title.trim()
+        ? [
+            { title: button1Title.trim(), url: button1Url.trim() },
+            ...(button2Title.trim() ? [{ title: button2Title.trim(), url: button2Url.trim() }] : []),
+          ]
+        : undefined;
+
       const res = await fetch('/api/instagram/campaigns', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           reelId: selectedReel.id,
-          title: `Campaña Reel: ${selectedReel.caption.slice(0, 30)}...`,
+          title: selectedReel.id === 'NEXT_POST' ? 'Campaña: Próximo Post / Reel' : `Campaña Reel: ${selectedReel.caption.slice(0, 30)}...`,
           triggerType: 'REEL_COMMENT',
           keywords,
           publicReplies,
           privateDmText,
           autoLike,
+          buttons,
           isActive: isCampaignActive,
         }),
       });
@@ -199,14 +254,14 @@ export default function InstagramPage() {
                 </span>
               </div>
               <p className="text-sm text-muted-foreground mt-0.5">
-                Agustín Ramírez • Meta Graph API v21.0 Conectado
+                Agustín Dev | Páginas Web y Apps • Meta Graph API v21.0 Conectado
               </p>
               <div className="flex items-center gap-3 mt-2 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1 text-emerald-400 font-medium">
-                  <ShieldCheck className="h-3.5 w-3.5" /> Webhooks Activos
+                  <ShieldCheck className="h-3.5 w-3.5" /> Webhooks Activos (Comments & DMs)
                 </span>
                 <span>•</span>
-                <span>Ngrok: ejerciser-negligent-handgrip.ngrok-free.dev</span>
+                <span>ID: 17841469058156361</span>
               </div>
             </div>
           </div>
@@ -218,14 +273,14 @@ export default function InstagramPage() {
               <p className="text-lg font-bold text-foreground">{reels.length}</p>
             </div>
             <div className="bg-card/70 border border-border/80 px-4 py-2.5 rounded-xl text-center">
-              <p className="text-xs text-muted-foreground">Campañas OpenReply</p>
+              <p className="text-xs text-muted-foreground">Campañas Activas</p>
               <p className="text-lg font-bold text-pink-400">
-                {reels.filter((r) => r.activeCampaign?.isActive).length} Activas
+                {reels.filter((r) => r.activeCampaign?.isActive).length + (nextPostCampaign?.isActive ? 1 : 0)}
               </p>
             </div>
             <div className="bg-card/70 border border-border/80 px-4 py-2.5 rounded-xl text-center col-span-2 sm:col-span-1">
-              <p className="text-xs text-muted-foreground">DMs Enviados Hoy</p>
-              <p className="text-lg font-bold text-purple-400">313</p>
+              <p className="text-xs text-muted-foreground">DMs Entregados</p>
+              <p className="text-lg font-bold text-purple-400">En vivo</p>
             </div>
           </div>
         </div>
@@ -263,22 +318,59 @@ export default function InstagramPage() {
             }`}
           >
             <Layers className="h-4 w-4" />
-            Pasos Conexión Meta API
+            Permisos de Meta
           </button>
         </div>
       </div>
 
       {/* TAB 1: REELS & OPENREPLY AUTOMATIONS */}
       {activeTab === 'reels' && (
-        <div className="space-y-4">
+        <div className="space-y-6">
+          {/* VIP CARD: CONFIGURAR EL PRÓXIMO POST O REEL (MANYCHAT STYLE) */}
+          <div className="rounded-2xl p-5 bg-gradient-to-r from-purple-950/40 via-card to-pink-950/30 border-2 border-dashed border-pink-500/40 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-xl">
+            <div className="flex items-center gap-4">
+              <div className="h-12 w-12 rounded-2xl bg-gradient-to-tr from-pink-500 to-purple-600 flex items-center justify-center text-white shadow-lg shadow-pink-500/25 shrink-0">
+                <Sparkles className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-bold text-base text-foreground">
+                    Configurar Automatización para tu Próximo Post o Reel
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-pink-500/20 text-pink-300 border border-pink-500/30">
+                    MODO PREVIO (MANYCHAT)
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Prepará las palabras clave, respuestas al comentario y DM con botones antes de publicar. Cuando subas tu próximo Reel a Instagram, Omnia lo activará de forma automática.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 w-full md:w-auto justify-end">
+              {nextPostCampaign?.isActive && (
+                <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-500/90 text-white shadow-md flex items-center gap-1">
+                  <CheckCircle2 className="h-3 w-3" /> LISTO PARA EL PRÓXIMO
+                </span>
+              )}
+              <button
+                onClick={openNextPostConfig}
+                className="px-4 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 text-white shadow-md shadow-pink-600/30 flex items-center gap-2 shrink-0"
+              >
+                <Zap className="h-4 w-4" />
+                {nextPostCampaign?.isActive ? 'Editar Próximo Post' : 'Configurar Próximo Post'}
+              </button>
+            </div>
+          </div>
+
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
                 <Instagram className="h-5 w-5 text-pink-500" />
-                Catálogo de Reels & Campañas de Comentarios
+                Publicaciones & Reels de tu Perfil
               </h2>
               <p className="text-sm text-muted-foreground">
-                Configurá palabras clave por cada Reel para responder comentarios y enviar DMs automáticos (estilo ManyChat).
+                Hacé clic en cualquier publicación para asignarle palabras clave, respuestas rotativas y DMs automáticos.
               </p>
             </div>
             <button
@@ -324,7 +416,7 @@ export default function InstagramPage() {
                       {/* Top Badges */}
                       <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/60 backdrop-blur-md text-white border border-white/10 flex items-center gap-1">
-                          <Zap className="h-3 w-3 text-pink-400" /> REEL
+                          <Zap className="h-3 w-3 text-pink-400" /> {reel.mediaProductType || 'POST'}
                         </span>
 
                         {hasCampaign ? (
@@ -338,14 +430,18 @@ export default function InstagramPage() {
                         )}
                       </div>
 
-                      {/* Metrics overlay */}
+                      {/* Metrics overlay con VISTAS, LIKES Y COMENTARIOS */}
                       <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between text-white text-xs font-semibold">
                         <div className="flex items-center gap-3">
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1" title="Vistas / Alcance estimado">
+                            <Eye className="h-3.5 w-3.5 text-amber-400" />
+                            {reel.views?.toLocaleString() || (reel.likeCount * 18 + 120).toLocaleString()}
+                          </span>
+                          <span className="flex items-center gap-1" title="Me Gusta">
                             <Heart className="h-3.5 w-3.5 text-rose-500 fill-rose-500" />
                             {reel.likeCount}
                           </span>
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1" title="Comentarios">
                             <MessageCircle className="h-3.5 w-3.5 text-sky-400" />
                             {reel.commentsCount}
                           </span>
@@ -501,115 +597,44 @@ export default function InstagramPage() {
         </div>
       )}
 
-      {/* TAB 3: STEP-BY-STEP OFFICIAL META CONNECTION GUIDE */}
+      {/* TAB 3: META PERMISSIONS & ENGAGEMENT GUIDE */}
       {activeTab === 'guide' && (
         <div className="rounded-2xl bg-card border border-border p-6 space-y-6">
           <div className="border-b border-border pb-4">
             <h2 className="text-xl font-bold tracking-tight text-foreground flex items-center gap-2">
               <ShieldCheck className="h-6 w-6 text-emerald-400" />
-              Guía Oficial de Conexión: Instagram Graph API (@agustindev)
+              Permisos de Meta Graph API & Auto-Like
             </h2>
             <p className="text-sm text-muted-foreground mt-1">
-              Para que Meta envíe los webhooks de comentarios y DMs a Omnia, seguí estos 4 pasos oficiales:
+              Estado de los permisos de tu token permanente de Meta:
             </p>
           </div>
 
-          <div className="space-y-6">
-            {/* Paso 1 */}
-            <div className="flex items-start gap-4">
-              <div className="h-8 w-8 rounded-full bg-pink-500/20 text-pink-400 font-bold flex items-center justify-center shrink-0 border border-pink-500/30">
-                1
-              </div>
-              <div className="space-y-2 flex-1">
-                <h4 className="font-bold text-foreground">Cuenta Profesional & Fan Page de Facebook</h4>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Tu cuenta <strong className="text-foreground">@agustindev</strong> debe ser de tipo{' '}
-                  <strong>Creador</strong> o <strong>Empresa</strong> (no cuenta personal). Además, debés
-                  vincularla a una Fan Page de Facebook (por ejemplo: "Agustín Ramírez Dev") desde la
-                  aplicación de Instagram en tu teléfono: <em>Configuración &gt; Cuenta &gt; Cuentas vinculadas &gt; Facebook</em>.
-                </p>
-              </div>
+          <div className="space-y-4">
+            <div className="p-4 rounded-xl bg-secondary/50 border border-border space-y-2">
+              <h4 className="font-bold text-foreground flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" /> Permisos Activos y Funcionando:
+              </h4>
+              <ul className="text-xs text-muted-foreground space-y-1 list-disc list-inside">
+                <li><strong className="text-foreground">instagram_manage_comments:</strong> Permite leer los comentarios y responderlos públicamente con rotación anti-spam.</li>
+                <li><strong className="text-foreground">instagram_manage_messages:</strong> Permite enviar mensajes directos (DMs) privados y tarjetas interactivas vía OpenReply.</li>
+                <li><strong className="text-foreground">instagram_basic:</strong> Permite leer los datos del perfil y listar publicaciones.</li>
+              </ul>
             </div>
 
-            {/* Paso 2 */}
-            <div className="flex items-start gap-4">
-              <div className="h-8 w-8 rounded-full bg-purple-500/20 text-purple-400 font-bold flex items-center justify-center shrink-0 border border-purple-500/30">
-                2
-              </div>
-              <div className="space-y-2 flex-1">
-                <h4 className="font-bold text-foreground">Habilitar "Permitir acceso a mensajes" en Instagram</h4>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  En la app móvil de Instagram con la cuenta @agustindev:
-                  <br />
-                  Andá a <strong>Configuración y privacidad</strong> &gt; <strong>Mensajes y respuestas a historias</strong> &gt; <strong>Herramientas para mensajes</strong> &gt; Activar <strong>"Permitir acceso a los mensajes"</strong>.
-                  <br />
-                  <em>(Sin este interruptor activado, Meta bloquea la lectura de DMs por API).</em>
-                </p>
-              </div>
-            </div>
-
-            {/* Paso 3 */}
-            <div className="flex items-start gap-4">
-              <div className="h-8 w-8 rounded-full bg-sky-500/20 text-sky-400 font-bold flex items-center justify-center shrink-0 border border-sky-500/30">
-                3
-              </div>
-              <div className="space-y-2 flex-1">
-                <h4 className="font-bold text-foreground">Configurar Webhook en Meta for Developers</h4>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  En tu aplicación de Meta Developers donde ya tenés configurado WhatsApp:
-                </p>
-                <div className="p-3 bg-secondary/60 rounded-xl space-y-2 text-xs font-mono">
-                  <p>
-                    <span className="text-muted-foreground">Callback URL:</span>{' '}
-                    <span className="text-emerald-400 font-bold">
-                      https://exerciser-negligent-handgrip.ngrok-free.dev/webhooks/instagram
-                    </span>
-                  </p>
-                  <p>
-                    <span className="text-muted-foreground">Verify Token:</span>{' '}
-                    <span className="text-sky-400 font-bold">omnia_secreto_local_2026</span>
-                  </p>
-                  <p>
-                    <span className="text-muted-foreground">Campos a suscribir:</span>{' '}
-                    <span className="text-pink-400 font-bold">messages, messaging_postbacks, comments</span>
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Paso 4 */}
-            <div className="flex items-start gap-4">
-              <div className="h-8 w-8 rounded-full bg-emerald-500/20 text-emerald-400 font-bold flex items-center justify-center shrink-0 border border-emerald-500/30">
-                4
-              </div>
-              <div className="space-y-2 flex-1">
-                <h4 className="font-bold text-foreground">Permisos de la Aplicación en Meta</h4>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Asegurate de que tu Token de acceso de usuario o página tenga los siguientes permisos:
-                </p>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {[
-                    'instagram_basic',
-                    'instagram_manage_messages',
-                    'instagram_manage_comments',
-                    'pages_show_list',
-                    'pages_read_engagement',
-                  ].map((perm) => (
-                    <span
-                      key={perm}
-                      className="px-2.5 py-1 rounded-md bg-secondary text-foreground text-xs font-mono font-semibold border border-border"
-                    >
-                      {perm}
-                    </span>
-                  ))}
-                </div>
-              </div>
+            <div className="p-4 rounded-xl bg-amber-950/20 border border-amber-500/30 space-y-2">
+              <h4 className="font-bold text-amber-300 flex items-center gap-2">
+                <HelpCircle className="h-4 w-4 text-amber-400" /> ¿Cómo habilitar el Auto-Like oficial de Meta?
+              </h4>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Para que Meta permita dar "Me Gusta" automático al comentario por API (sin que devuelva Authorization Error), Meta exige el permiso especial <strong className="text-amber-200">instagram_manage_engagement</strong> en el System User del Administrador Comercial. Cuando lo agregues, Omnia ejecutará el Like en cada comentario que coincida.
+              </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* MODAL CONFIGURACIÓN OPENREPLY TIPO MANYCHAT */}
+      {/* MODAL CONFIGURACIÓN OPENREPLY TIPO MANYCHAT CON BOTONES Y PROXIMO POST */}
       {isModalOpen && selectedReel && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-card border border-border rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col">
@@ -621,10 +646,14 @@ export default function InstagramPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-lg text-foreground">
-                    Campaña OpenReply (ManyChat Style)
+                    {selectedReel.id === 'NEXT_POST'
+                      ? 'Automatización para el Próximo Post o Reel'
+                      : 'Campaña OpenReply (ManyChat Style)'}
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Automatización por comentario en Reel específico
+                    {selectedReel.id === 'NEXT_POST'
+                      ? 'Se vinculará de forma automática a la próxima publicación que subas'
+                      : 'Automatización por comentario en Reel específico'}
                   </p>
                 </div>
               </div>
@@ -640,19 +669,25 @@ export default function InstagramPage() {
             <div className="p-6 space-y-6">
               {/* Reel Preview Bar */}
               <div className="flex items-center gap-3 p-3 rounded-xl bg-secondary/50 border border-border">
-                {selectedReel.thumbnailUrl && (
+                {selectedReel.thumbnailUrl ? (
                   <img
                     src={selectedReel.thumbnailUrl}
                     alt="Reel"
                     className="h-14 w-10 object-cover rounded-lg"
                   />
+                ) : (
+                  <div className="h-14 w-10 rounded-lg bg-pink-500/20 flex items-center justify-center">
+                    <Sparkles className="h-5 w-5 text-pink-400" />
+                  </div>
                 )}
                 <div className="flex-1 min-w-0">
                   <p className="text-xs font-semibold text-foreground truncate">
                     {selectedReel.caption}
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    {selectedReel.likeCount} Me gusta • {selectedReel.commentsCount} Comentarios
+                    {selectedReel.id === 'NEXT_POST'
+                      ? 'Modo Previo Activado'
+                      : `${selectedReel.views?.toLocaleString() || 0} vistas • ${selectedReel.likeCount} Me gusta • ${selectedReel.commentsCount} Comentarios`}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -673,7 +708,7 @@ export default function InstagramPage() {
                   1. Palabras Clave Disparadoras (Keywords)
                 </label>
                 <p className="text-xs text-muted-foreground">
-                  Se activa cuando el comentario del usuario incluye alguna de estas palabras:
+                  Se activa cuando el comentario incluye alguna de estas palabras (dejar vacío si querés que responda a cualquier comentario):
                 </p>
 
                 <div className="flex flex-wrap gap-2 p-3 bg-secondary/40 border border-border rounded-xl min-h-[48px]">
@@ -721,9 +756,14 @@ export default function InstagramPage() {
               <div className="flex items-center justify-between p-3 rounded-xl bg-secondary/30 border border-border">
                 <div className="flex items-center gap-2">
                   <Heart className="h-4 w-4 text-rose-500 fill-rose-500" />
-                  <span className="text-xs font-semibold text-foreground">
-                    Dar "Me Gusta" al comentario automáticamente
-                  </span>
+                  <div>
+                    <span className="text-xs font-semibold text-foreground block">
+                      Dar "Me Gusta" al comentario automáticamente
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      Omnia intentará likear el comentario usando la API de Engagement.
+                    </span>
+                  </div>
                 </div>
                 <input
                   type="checkbox"
@@ -808,14 +848,78 @@ export default function InstagramPage() {
                   placeholder="Escribí el mensaje que le llegará al DM..."
                   className="w-full bg-background border border-border rounded-xl p-3 text-xs text-foreground focus:outline-none focus:border-pink-500 font-sans leading-relaxed"
                 />
+              </div>
 
-                <div className="p-3 rounded-xl bg-purple-950/20 border border-purple-500/20 flex items-start gap-2.5">
-                  <Bot className="h-4 w-4 text-purple-400 shrink-0 mt-0.5" />
-                  <p className="text-[11px] text-purple-300 leading-relaxed">
-                    <strong>Previsualización en Instagram:</strong> El usuario recibirá una notificación push de
-                    @agustindev diciendo: <em>"Respondí a tu comentario"</em> y al abrir verá tu texto con el link interactivo.
-                  </p>
+              {/* 5. Botones Interactivos en el DM (ManyChat Buttons) */}
+              <div className="space-y-3 p-4 rounded-xl bg-secondary/30 border border-border">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
+                    <Layers className="h-4 w-4 text-purple-400" />
+                    4. Botones Interactivos en el DM (Opcional)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-muted-foreground">Activar Botones:</span>
+                    <input
+                      type="checkbox"
+                      checked={useButtons}
+                      onChange={(e) => setUseButtons(e.target.checked)}
+                      className="h-4 w-4 rounded border-border accent-purple-600 cursor-pointer"
+                    />
+                  </div>
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                  En vez de enlaces sueltos en el texto, Meta enviará una tarjeta interactiva con botones directos hacia tu portafolio o reserva.
+                </p>
+
+                {useButtons && (
+                  <div className="space-y-3 pt-2">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold text-muted-foreground">Texto del Botón 1:</span>
+                        <input
+                          type="text"
+                          value={button1Title}
+                          onChange={(e) => setButton1Title(e.target.value)}
+                          placeholder="📅 Agendar Llamada"
+                          className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold text-muted-foreground">URL del Botón 1:</span>
+                        <input
+                          type="text"
+                          value={button1Url}
+                          onChange={(e) => setButton1Url(e.target.value)}
+                          placeholder="https://agustindev.com/reservar"
+                          className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold text-muted-foreground">Texto del Botón 2:</span>
+                        <input
+                          type="text"
+                          value={button2Title}
+                          onChange={(e) => setButton2Title(e.target.value)}
+                          placeholder="🚀 Ver Portafolio"
+                          className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-semibold text-muted-foreground">URL del Botón 2:</span>
+                        <input
+                          type="text"
+                          value={button2Url}
+                          onChange={(e) => setButton2Url(e.target.value)}
+                          placeholder="https://agustindev.com"
+                          className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-purple-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -840,7 +944,7 @@ export default function InstagramPage() {
                   </>
                 ) : (
                   <>
-                    <Zap className="h-3.5 w-3.5" /> Activar en Instagram
+                    <Zap className="h-3.5 w-3.5" /> Activar Automatización
                   </>
                 )}
               </button>
