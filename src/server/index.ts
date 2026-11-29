@@ -272,6 +272,10 @@ async function startServer() {
         socket.join(`conversation:${conversationId}`);
       });
 
+      socket.on('typing', (data: { conversationId: string; isTyping: boolean; senderName?: string }) => {
+        socket.broadcast.emit('typing', data);
+      });
+
       socket.on('disconnect', () => {
         console.log(`🔌 Client disconnected: ${socket.id}`);
       });
