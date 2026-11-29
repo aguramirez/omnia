@@ -86,11 +86,13 @@ export default function InstagramPage() {
 
   const fetchReels = async () => {
     try {
-      setLoading(true);
       const res = await fetch('/api/instagram/reels');
       const data = await res.json();
       if (data.reels) {
         setReels(data.reels);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('omnia_instagram_cache', JSON.stringify(data));
+        }
       }
       if (data.nextPostCampaign) {
         setNextPostCampaign(data.nextPostCampaign);
@@ -103,6 +105,22 @@ export default function InstagramPage() {
   };
 
   useEffect(() => {
+    // Carga instantánea desde caché local (0ms)
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('omnia_instagram_cache');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed.reels && Array.isArray(parsed.reels)) {
+            setReels(parsed.reels);
+            if (parsed.nextPostCampaign) setNextPostCampaign(parsed.nextPostCampaign);
+            setLoading(false);
+          }
+        }
+      } catch {}
+    }
+
+    // Revalidación en segundo plano
     fetchReels();
   }, []);
 

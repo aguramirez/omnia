@@ -43,6 +43,7 @@ interface DBConversation {
     lastName?: string;
     instagramHandle?: string;
     tiktokUsername?: string;
+    customAttributes?: any;
   };
   messages: DBMessage[];
 }
@@ -58,13 +59,16 @@ export default function InboxPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<Socket | null>(null);
 
-  // 1. Cargar conversaciones reales de Neon (una única vez al inicio)
+  // 1. Cargar conversaciones reales de Neon (con Cache Local para carga instantánea 0ms)
   const fetchConversations = useCallback(async () => {
     try {
       const res = await fetch('/api/conversations');
       const data = await res.json();
       if (res.ok && data.conversations) {
         setConversations(data.conversations);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('omnia_inbox_cache', JSON.stringify(data.conversations));
+        }
         if (data.conversations.length > 0 && !selectedId) {
           setSelectedId(data.conversations[0].id);
         }
@@ -74,8 +78,22 @@ export default function InboxPage() {
     }
   }, [selectedId]);
 
-  // 2. Conectar WebSocket sin polling
+  // 2. Conectar WebSocket y Carga Inicial Instantánea desde Caché
   useEffect(() => {
+    // Carga ultra-rápida desde caché local
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('omnia_inbox_cache');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setConversations(parsed);
+            if (!selectedId) setSelectedId(parsed[0].id);
+          }
+        }
+      } catch {}
+    }
+
     fetchConversations();
 
     const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
@@ -99,7 +117,7 @@ export default function InboxPage() {
           return prev;
         }
 
-        return prev.map((c) => {
+        const updated = prev.map((c) => {
           if (c.id === data.conversationId) {
             if (c.messages.some((m) => m.id === data.message.id)) return c;
             return {
@@ -110,7 +128,14 @@ export default function InboxPage() {
           }
           return c;
         });
+
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('omnia_inbox_cache', JSON.stringify(updated));
+        }
+
+        return updated;
       });
+
       // Detener typing si llega mensaje
       setContactTyping((prev) => ({ ...prev, [data.conversationId]: false }));
     });
@@ -151,7 +176,9 @@ export default function InboxPage() {
     if (!inputText.trim() || isSending) return;
 
     const messageText = inputText;
-    const recipientPhone = currentChat?.contact?.phone || '5493885056441';
+    const targetRecipient = currentChat?.channel === 'INSTAGRAM'
+      ? ((currentChat?.contact?.customAttributes as any)?.igsid || currentChat?.contact?.instagramHandle || 'usuario_instagram')
+      : (currentChat?.contact?.phone || '5493885056441');
 
     setInputText('');
     setIsSending(true);
@@ -161,7 +188,8 @@ export default function InboxPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          to: recipientPhone,
+          conversationId: currentChat?.id,
+          to: targetRecipient,
           text: messageText,
           channel: currentChat?.channel || 'WHATSAPP',
         }),
@@ -169,7 +197,7 @@ export default function InboxPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        alert(`Error enviando por WhatsApp Cloud API: ${data.error}`);
+        alert(`Error enviando mensaje: ${data.error}`);
       }
     } catch (err: any) {
       alert(`Error de conexión: ${err.message}`);

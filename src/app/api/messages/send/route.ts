@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
+import { sendInstagramDirectMessage } from '@/lib/instagram';
 import { basePrisma } from '@/lib/prisma';
 
 export async function POST(request: Request) {
   try {
-    const { to, text, channel = 'WHATSAPP' } = await request.json();
+    const { conversationId, to, text, channel = 'WHATSAPP' } = await request.json();
 
-    if (!to || !text) {
+    if (!text) {
       return NextResponse.json(
-        { error: 'Parámetros "to" y "text" requeridos' },
+        { error: 'Parámetro "text" requerido' },
         { status: 400 }
       );
     }
@@ -22,50 +23,108 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Tenant no configurado' }, { status: 404 });
     }
 
-    // Formatear teléfono a E.164
-    const cleanPhone = to.replace(/^\+/, '').replace(/\s+/g, '');
+    let conversation: any = null;
+    let contact: any = null;
 
-    // 2. Buscar o crear Contacto en Neon
-    let contact = await basePrisma.contact.findFirst({
-      where: {
-        tenantId: tenant.id,
-        phone: cleanPhone,
-      },
-    });
-
-    if (!contact) {
-      contact = await basePrisma.contact.create({
-        data: {
-          tenantId: tenant.id,
-          phone: cleanPhone,
-          firstName: 'Agustin Ramirez',
-          lastName: '(WhatsApp)',
-        },
+    // Si viene conversationId, usar la conversación existente
+    if (conversationId) {
+      conversation = await basePrisma.conversation.findUnique({
+        where: { id: conversationId },
+        include: { contact: true },
       });
+      if (conversation) {
+        contact = conversation.contact;
+      }
     }
 
-    // 3. Buscar o crear Conversación en Neon
-    let conversation = await basePrisma.conversation.findFirst({
-      where: {
-        tenantId: tenant.id,
-        contactId: contact.id,
-        channel: 'WHATSAPP',
-      },
-    });
-
+    // Si no se encontró por conversationId, buscar o crear contacto y conversación
     if (!conversation) {
-      conversation = await basePrisma.conversation.create({
-        data: {
-          tenantId: tenant.id,
-          contactId: contact.id,
-          channel: 'WHATSAPP',
-          status: 'OPEN',
-          lastActivityAt: new Date(),
-        },
-      });
+      if (channel === 'INSTAGRAM') {
+        const targetHandle = to || 'usuario_instagram';
+        contact = await basePrisma.contact.findFirst({
+          where: {
+            tenantId: tenant.id,
+            OR: [
+              { instagramHandle: targetHandle },
+              { customAttributes: { path: ['igsid'], equals: targetHandle } },
+            ],
+          },
+        });
+
+        if (!contact) {
+          contact = await basePrisma.contact.create({
+            data: {
+              tenantId: tenant.id,
+              firstName: targetHandle,
+              instagramHandle: targetHandle,
+              customAttributes: { igsid: targetHandle },
+            },
+          });
+        }
+
+        conversation = await basePrisma.conversation.findFirst({
+          where: {
+            tenantId: tenant.id,
+            contactId: contact.id,
+            channel: 'INSTAGRAM',
+          },
+        });
+
+        if (!conversation) {
+          conversation = await basePrisma.conversation.create({
+            data: {
+              tenantId: tenant.id,
+              contactId: contact.id,
+              channel: 'INSTAGRAM',
+              status: 'OPEN',
+              lastActivityAt: new Date(),
+            },
+          });
+        }
+      } else {
+        // WhatsApp por defecto
+        const cleanPhone = (to || '').replace(/^\+/, '').replace(/\s+/g, '');
+        contact = await basePrisma.contact.findFirst({
+          where: {
+            tenantId: tenant.id,
+            phone: cleanPhone,
+          },
+        });
+
+        if (!contact) {
+          contact = await basePrisma.contact.create({
+            data: {
+              tenantId: tenant.id,
+              phone: cleanPhone,
+              firstName: 'Contacto',
+              lastName: '(WhatsApp)',
+            },
+          });
+        }
+
+        conversation = await basePrisma.conversation.findFirst({
+          where: {
+            tenantId: tenant.id,
+            contactId: contact.id,
+            channel: 'WHATSAPP',
+          },
+        });
+
+        if (!conversation) {
+          conversation = await basePrisma.conversation.create({
+            data: {
+              tenantId: tenant.id,
+              contactId: contact.id,
+              channel: 'WHATSAPP',
+              status: 'OPEN',
+              lastActivityAt: new Date(),
+            },
+          });
+        }
+      }
     }
 
-    // 4. Guardar Mensaje saliente en Neon
+    // 2. Guardar mensaje saliente en Neon
     const messageRecord = await basePrisma.message.create({
       data: {
         conversationId: conversation.id,
@@ -76,22 +135,50 @@ export async function POST(request: Request) {
       },
     });
 
-    // 5. Despachar a través de Meta WhatsApp Cloud API
-    let metaResult: any = null;
-    if (channel === 'WHATSAPP') {
-      metaResult = await sendWhatsAppMessage({
+    let platformMsgId = null;
+
+    // 3. Despachar a la red social correspondiente
+    if (conversation.channel === 'INSTAGRAM') {
+      const igsid = (contact?.customAttributes as any)?.igsid || contact?.instagramHandle || to;
+      console.log(`📤 Despachando mensaje saliente a Instagram IGSID ${igsid}...`);
+
+      const igResult = await sendInstagramDirectMessage({
+        recipientIgsid: igsid,
+        message: text,
+        tenantId: tenant.id,
+      });
+
+      platformMsgId = igResult?.message_id;
+
+      await basePrisma.message.update({
+        where: { id: messageRecord.id },
+        data: {
+          platformMessageId: platformMsgId,
+          deliveryStatus: 'delivered',
+        },
+      });
+
+      await basePrisma.conversation.update({
+        where: { id: conversation.id },
+        data: { lastActivityAt: new Date() },
+      });
+    } else {
+      // WhatsApp
+      const cleanPhone = (contact?.phone || to || '').replace(/^\+/, '').replace(/\s+/g, '');
+      console.log(`📤 Despachando mensaje saliente a WhatsApp ${cleanPhone}...`);
+
+      const metaResult = await sendWhatsAppMessage({
         to: cleanPhone,
         text,
         tenantId: tenant.id,
       });
 
-      const platformMessageId = metaResult.messages?.[0]?.id;
+      platformMsgId = metaResult.messages?.[0]?.id;
 
-      // Actualizar estado con el ID real de Meta
       await basePrisma.message.update({
         where: { id: messageRecord.id },
         data: {
-          platformMessageId,
+          platformMessageId: platformMsgId,
           deliveryStatus: 'sent',
         },
       });
@@ -102,7 +189,7 @@ export async function POST(request: Request) {
       });
     }
 
-    // Notificar al servidor de WebSockets para actualizar clientes en tiempo real
+    // 4. Notificar por WebSocket para actualización en vivo del chat
     try {
       const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
       fetch(`${wsUrl}/internal/broadcast-message`, {
@@ -110,7 +197,11 @@ export async function POST(request: Request) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           conversationId: conversation.id,
-          message: messageRecord,
+          message: {
+            ...messageRecord,
+            platformMessageId: platformMsgId,
+            deliveryStatus: 'delivered',
+          },
         }),
       }).catch(() => {});
     } catch {}
@@ -118,7 +209,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       message: messageRecord,
-      platformMessageId: metaResult?.messages?.[0]?.id,
+      platformMessageId: platformMsgId,
     });
   } catch (error: any) {
     console.error('Error al despachar mensaje:', error);

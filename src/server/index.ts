@@ -461,17 +461,24 @@ fastify.post('/webhooks/instagram', async (request, reply) => {
             // 3. Enviar DM Privado Inmediato (OpenReply con soporte de botones interactivos)
             if (data?.privateDmText) {
               try {
-                await sendInstagramOpenReplyDM({
+                const dmResult = await sendInstagramOpenReplyDM({
                   commentId,
                   message: data.privateDmText,
                   buttons: data.buttons,
                   tenantId: tenant.id,
                 });
-                console.log(`📩 DM OpenReply enviado a @${commenterUsername}`);
+                console.log(`📩 DM OpenReply enviado a @${commenterUsername}:`, dmResult);
+                const recipientIgsid = dmResult?.recipient_id;
 
                 // Guardar interacción en base de datos para la bandeja unificada
                 let contact = await basePrisma.contact.findFirst({
-                  where: { tenantId: tenant.id, instagramHandle: commenterUsername },
+                  where: {
+                    tenantId: tenant.id,
+                    OR: [
+                      { instagramHandle: commenterUsername },
+                      ...(recipientIgsid ? [{ customAttributes: { path: ['igsid'], equals: recipientIgsid } }] : []),
+                    ],
+                  },
                 });
 
                 if (!contact) {
@@ -480,6 +487,14 @@ fastify.post('/webhooks/instagram', async (request, reply) => {
                       tenantId: tenant.id,
                       firstName: commenterUsername,
                       instagramHandle: commenterUsername,
+                      customAttributes: recipientIgsid ? { igsid: recipientIgsid } : undefined,
+                    },
+                  });
+                } else if (recipientIgsid && !(contact.customAttributes as any)?.igsid) {
+                  await basePrisma.contact.update({
+                    where: { id: contact.id },
+                    data: {
+                      customAttributes: { ...(contact.customAttributes as any), igsid: recipientIgsid },
                     },
                   });
                 }
@@ -540,72 +555,84 @@ fastify.post('/webhooks/instagram', async (request, reply) => {
       }
     }
 
-    // Caso 2: Mensajes Directos Entrantes (DMs normales)
-    const messaging = entry?.messaging?.[0];
-    if (messaging && messaging.message && !messaging.message.is_echo) {
-      const senderIgsid = messaging.sender?.id;
-      const text = messaging.message.text || 'Mensaje multimedia recibido';
-      const msgId = messaging.message.mid;
+    // Caso 2: Mensajes Directos Entrantes (DMs normales de Instagram o Page)
+    const messagingList = entry?.messaging || [];
+    for (const messaging of messagingList) {
+      if (messaging && messaging.message && !messaging.message.is_echo) {
+        const senderIgsid = messaging.sender?.id;
+        const text = messaging.message.text || 'Mensaje multimedia recibido';
+        const msgId = messaging.message.mid;
 
-      const tenant = await basePrisma.tenant.findFirst({
-        where: { slug: 'agustin-ramirez' },
-      });
+        console.log(`📩 Inbound DM recibido de Instagram IGSID ${senderIgsid}: "${text}"`);
 
-      if (tenant && senderIgsid) {
-        let contact = await basePrisma.contact.findFirst({
-          where: { tenantId: tenant.id, instagramHandle: senderIgsid },
+        const tenant = await basePrisma.tenant.findFirst({
+          where: { slug: 'agustin-ramirez' },
         });
 
-        if (!contact) {
-          contact = await basePrisma.contact.create({
-            data: {
+        if (tenant && senderIgsid) {
+          // Buscar contacto por igsid o instagramHandle
+          let contact = await basePrisma.contact.findFirst({
+            where: {
               tenantId: tenant.id,
-              firstName: `Usuario IG (${senderIgsid.slice(-4)})`,
-              instagramHandle: senderIgsid,
+              OR: [
+                { instagramHandle: senderIgsid },
+                { customAttributes: { path: ['igsid'], equals: senderIgsid } },
+              ],
             },
           });
-        }
 
-        let conversation = await basePrisma.conversation.findFirst({
-          where: { tenantId: tenant.id, contactId: contact.id, channel: 'INSTAGRAM' },
-        });
+          if (!contact) {
+            contact = await basePrisma.contact.create({
+              data: {
+                tenantId: tenant.id,
+                firstName: `Usuario IG (${senderIgsid.slice(-4)})`,
+                instagramHandle: senderIgsid,
+                customAttributes: { igsid: senderIgsid },
+              },
+            });
+          }
 
-        if (!conversation) {
-          conversation = await basePrisma.conversation.create({
+          let conversation = await basePrisma.conversation.findFirst({
+            where: { tenantId: tenant.id, contactId: contact.id, channel: 'INSTAGRAM' },
+          });
+
+          if (!conversation) {
+            conversation = await basePrisma.conversation.create({
+              data: {
+                tenantId: tenant.id,
+                contactId: contact.id,
+                channel: 'INSTAGRAM',
+                status: 'OPEN',
+                lastActivityAt: new Date(),
+              },
+            });
+          }
+
+          const savedMessage = await basePrisma.message.create({
             data: {
-              tenantId: tenant.id,
-              contactId: contact.id,
-              channel: 'INSTAGRAM',
-              status: 'OPEN',
-              lastActivityAt: new Date(),
+              conversationId: conversation.id,
+              direction: 'INBOUND',
+              senderType: 'CONTACT',
+              content: text,
+              platformMessageId: msgId,
+              deliveryStatus: 'delivered',
             },
           });
-        }
 
-        const savedMessage = await basePrisma.message.create({
-          data: {
-            conversationId: conversation.id,
-            direction: 'INBOUND',
-            senderType: 'CONTACT',
-            content: text,
-            platformMessageId: msgId,
-            deliveryStatus: 'delivered',
-          },
-        });
-
-        await basePrisma.conversation.update({
-          where: { id: conversation.id },
-          data: { lastActivityAt: new Date() },
-        });
-
-        if (io) {
-          io.emit('new_message', {
-            conversationId: conversation.id,
-            message: savedMessage,
+          await basePrisma.conversation.update({
+            where: { id: conversation.id },
+            data: { lastActivityAt: new Date() },
           });
-        }
 
-        console.log(`📩 Mensaje directo de Instagram recibido de ${senderIgsid}: "${text}"`);
+          if (io) {
+            io.emit('new_message', {
+              conversationId: conversation.id,
+              message: savedMessage,
+            });
+          }
+
+          console.log(`💬 Inbound DM guardado en Neon y emitido por Socket.io para conversación ${conversation.id}`);
+        }
       }
     }
   } catch (err) {
