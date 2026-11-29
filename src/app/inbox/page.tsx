@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { io as socketIO } from 'socket.io-client';
 import {
   MessageSquare,
   Bot,
@@ -70,15 +71,47 @@ export default function InboxPage() {
     }
   }, [selectedId]);
 
+  const [socketConnected, setSocketConnected] = useState(false);
+
   useEffect(() => {
     fetchConversations();
-    // Refresco cada 3 segundos si la pestaña está activa para que los mensajes aparezcan de inmediato
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchConversations();
-      }
-    }, 3000);
-    return () => clearInterval(interval);
+
+    const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
+    const socket = socketIO(wsUrl, { transports: ['websocket', 'polling'] });
+
+    socket.on('connect', () => {
+      setSocketConnected(true);
+    });
+
+    socket.on('disconnect', () => {
+      setSocketConnected(false);
+    });
+
+    socket.on('new_message', (data: { conversationId: string; message: DBMessage }) => {
+      setConversations((prev) => {
+        const found = prev.find((c) => c.id === data.conversationId);
+        if (!found) {
+          fetchConversations();
+          return prev;
+        }
+
+        return prev.map((c) => {
+          if (c.id === data.conversationId) {
+            if (c.messages.some((m) => m.id === data.message.id)) return c;
+            return {
+              ...c,
+              lastActivityAt: data.message.createdAt,
+              messages: [...c.messages, data.message],
+            };
+          }
+          return c;
+        });
+      });
+    });
+
+    return () => {
+      socket.disconnect();
+    };
   }, [fetchConversations]);
 
   const currentChat = conversations.find((c) => c.id === selectedId) || conversations[0];
@@ -141,16 +174,24 @@ export default function InboxPage() {
       {/* Conversations List */}
       <div className="w-full md:w-80 lg:w-96 border-r border-border bg-card flex flex-col flex-shrink-0">
         <div className="p-4 border-b border-border flex items-center justify-between">
-          <h2 className="font-bold text-lg flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-primary" />
-            Bandeja en Vivo
-          </h2>
+          <div>
+            <h2 className="font-bold text-lg flex items-center gap-2">
+              <MessageSquare className="h-5 w-5 text-primary" />
+              Bandeja en Vivo
+            </h2>
+            <div className="flex items-center gap-1.5 mt-0.5">
+              <span className={`h-2 w-2 rounded-full ${socketConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+              <span className="text-[11px] text-muted-foreground">
+                {socketConnected ? 'WebSocket en vivo (0ms)' : 'Conectando...'}
+              </span>
+            </div>
+          </div>
           <button
             onClick={fetchConversations}
             className="text-xs text-muted-foreground hover:text-foreground flex items-center gap-1"
           >
             <RefreshCw className="h-3 w-3" />
-            <span>{conversations.length} activas</span>
+            <span>{conversations.length}</span>
           </button>
         </div>
 

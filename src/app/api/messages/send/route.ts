@@ -102,6 +102,19 @@ export async function POST(request: Request) {
       });
     }
 
+    // Notificar al servidor de WebSockets para actualizar clientes en tiempo real
+    try {
+      const wsUrl = process.env.NEXT_PUBLIC_WS_URL || 'http://localhost:4000';
+      fetch(`${wsUrl}/internal/broadcast-message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: conversation.id,
+          message: messageRecord,
+        }),
+      }).catch(() => {});
+    } catch {}
+
     return NextResponse.json({
       success: true,
       message: messageRecord,

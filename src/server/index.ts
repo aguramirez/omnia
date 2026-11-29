@@ -12,6 +12,8 @@ import {
 
 dotenv.config();
 
+export let io: SocketIOServer | null = null;
+
 const port = Number(process.env.WORKER_PORT || process.env.PORT || 4000);
 const fastify = Fastify({
   logger: {
@@ -66,6 +68,15 @@ fastify.get('/', async () => {
 
 fastify.get('/health', async () => {
   return { status: 'ok', service: 'Omnia Worker Engine', timestamp: new Date().toISOString() };
+});
+
+// Internal endpoint to emit messages sent from Next.js UI
+fastify.post('/internal/broadcast-message', async (request, reply) => {
+  const { conversationId, message } = request.body as any;
+  if (io && conversationId && message) {
+    io.emit('new_message', { conversationId, message });
+  }
+  return reply.send({ success: true });
 });
 
 // --- WHATSAPP CLOUD API WEBHOOKS ---
@@ -156,7 +167,14 @@ fastify.post('/webhooks/whatsapp', async (request, reply) => {
           data: { lastActivityAt: new Date() },
         });
 
-        fastify.log.info(`📩 Mensaje entrante de WhatsApp guardado en Neon: "${textBody}" de ${fromPhone}`);
+        if (io) {
+          io.emit('new_message', {
+            conversationId: conversation.id,
+            message: savedMessage,
+          });
+        }
+
+        fastify.log.info(`📩 Mensaje entrante de WhatsApp guardado en Neon y emitido por Socket.io: "${textBody}" de ${fromPhone}`);
       }
     }
   } catch (err: any) {
@@ -236,7 +254,7 @@ async function startServer() {
     const address = await fastify.listen({ port, host: '0.0.0.0' });
     console.log(`🚀 Omnia Worker Engine running at ${address}`);
 
-    const io = new SocketIOServer(fastify.server, {
+    io = new SocketIOServer(fastify.server, {
       cors: {
         origin: '*',
         methods: ['GET', 'POST'],
