@@ -9,6 +9,7 @@ import {
   Settings,
   ShieldAlert,
   Zap,
+  Instagram,
 } from 'lucide-react';
 
 export const metadata: Metadata = {
@@ -51,6 +52,13 @@ export default function RootLayout({
             >
               <MessageSquare className="h-4 w-4 text-emerald-400" />
               Bandeja Unificada
+            </Link>
+            <Link
+              href="/instagram"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-muted text-foreground transition-colors"
+            >
+              <Instagram className="h-4 w-4 text-pink-500" />
+              Instagram OpenReply
             </Link>
             <Link
               href="/flows"
