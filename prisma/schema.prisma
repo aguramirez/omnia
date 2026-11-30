@@ -157,6 +157,10 @@ model Contact {
   isSubscribedMarketing Boolean      @default(true) // Control de Opt-Out
   customAttributes     Json?         // { "ciudad": "Córdoba", "gasto_historico": 45000 }
   
+  sourceOrigin         String?       // Origen: Reel ID, Comentario, Directo WhatsApp, Story
+  aiClassificationReason String?     @db.Text // Justificación de la IA para la categoría asignada
+  lastClassifiedAt     DateTime?     // Fecha de la última clasificación automática por IA
+  
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
 
@@ -173,8 +177,10 @@ model ContactTag {
   id          String             @id @default(cuid())
   tenantId    String
   tenant      Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name        String             // "Compró en Hot Sale", "Pide Presupuesto", "VIP"
+  name        String             // "No quiere nada", "Lead Caliente", "VIP"
   color       String             @default("#3b82f6")
+  description String?            @db.Text // "Esta categoría corresponde a los usuarios que solo buscan cosas gratis..."
+  criteria    String?            @db.Text // Regla semántica para que la IA clasifique con precisión
   createdAt   DateTime           @default(now())
 
   contacts    ContactTagPivot[]
@@ -325,9 +331,27 @@ model AiBotConfig {
   tenantId            String       @unique
   tenant              Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   
-  systemPrompt        String       @db.Text
-  modelProvider       String       @default("gemini-1.5-flash") // OpenAI / Gemini / Claude
+  // Configuración de API privada del cliente (BYOK - Bring Your Own Key)
+  useCustomApiKey     Boolean      @default(false)
+  customApiKey        String?      // Cifrado o token privado de OpenAI / Anthropic / Groq / DeepSeek / Gemini
+  customProvider      String       @default("gemini") // "openai" | "anthropic" | "gemini" | "groq" | "deepseek" | "custom"
+  customModel         String       @default("gemini-1.5-flash")
+  customBaseUrl       String?      // Endpoint compatible con OpenAI (Ollama, vLLM, etc.)
   temperature         Float        @default(0.3)
+  
+  // Agente 1: Bot de Redes Sociales (Atención al Cliente en WhatsApp & Instagram)
+  isCustomerBotActive Boolean      @default(true)
+  customerBotPrompt   String?      @db.Text
+  customerBotModel    String?      // Override específico de modelo si se desea
+  
+  // Agente 2: Copiloto Interno Omnia (Estrategia, Marketing & Soporte para el Usuario)
+  isInternalCopilotActive Boolean  @default(true)
+  internalCopilotPrompt String?    @db.Text
+  internalCopilotModel String?     // Override específico de modelo si se desea
+
+  // Horarios de atención y fallback
+  systemPrompt        String       @default("Eres el asistente oficial de ventas y atención al cliente.") @db.Text
+  modelProvider       String       @default("gemini-1.5-flash")
   businessHoursStart  String?      // "09:00"
   businessHoursEnd    String?      // "18:00"
   offlineAutoReply    String?      @db.Text
@@ -342,10 +366,14 @@ model KnowledgeDocument {
   tenantId    String
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   title       String
+  description String?  @db.Text // Ej: "Recurrir a este documento si el usuario pregunta por precios o formas de pago"
+  targetAgent String   @default("ALL") // "CUSTOMER_BOT" | "INTERNAL_COPILOT" | "ALL"
+  fileType    String?  @default("text") // "pdf" | "txt" | "doc" | "text"
   fileUrl     String?
   rawContent  String   @db.Text
   chunkCount  Int      @default(0)
   createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
 
   @@index([tenantId])
 }

@@ -10,6 +10,8 @@ import {
   ShieldAlert,
   Zap,
   Instagram,
+  Users,
+  Brain,
 } from 'lucide-react';
 
 export const metadata: Metadata = {
@@ -54,11 +56,25 @@ export default function RootLayout({
               Bandeja Unificada
             </Link>
             <Link
+              href="/contacts"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-muted text-foreground transition-colors"
+            >
+              <Users className="h-4 w-4 text-cyan-400" />
+              CRM & Clientes
+            </Link>
+            <Link
               href="/instagram"
               className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-muted text-foreground transition-colors"
             >
               <Instagram className="h-4 w-4 text-pink-500" />
               Instagram OpenReply
+            </Link>
+            <Link
+              href="/ai-agents"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-muted text-foreground transition-colors"
+            >
+              <Brain className="h-4 w-4 text-purple-400" />
+              Agentes IA & RAG
             </Link>
             <Link
               href="/flows"
@@ -110,31 +126,38 @@ export default function RootLayout({
         <nav className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-card/90 backdrop-blur-lg border-t border-border flex items-center justify-around px-2 z-50">
           <Link
             href="/inbox"
-            className="flex flex-col items-center justify-center text-xs text-muted-foreground hover:text-primary gap-1"
+            className="flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-primary gap-0.5"
           >
-            <MessageSquare className="h-5 w-5" />
+            <MessageSquare className="h-4 w-4" />
             <span>Chats</span>
           </Link>
           <Link
-            href="/flows"
-            className="flex flex-col items-center justify-center text-xs text-muted-foreground hover:text-primary gap-1"
+            href="/contacts"
+            className="flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-primary gap-0.5"
           >
-            <GitBranch className="h-5 w-5" />
-            <span>Flujos</span>
+            <Users className="h-4 w-4" />
+            <span>CRM</span>
           </Link>
           <Link
-            href="/broadcasts"
-            className="flex flex-col items-center justify-center text-xs text-muted-foreground hover:text-primary gap-1"
+            href="/instagram"
+            className="flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-primary gap-0.5"
           >
-            <Send className="h-5 w-5" />
-            <span>Campañas</span>
+            <Instagram className="h-4 w-4" />
+            <span>OpenReply</span>
+          </Link>
+          <Link
+            href="/ai-agents"
+            className="flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-primary gap-0.5"
+          >
+            <Brain className="h-4 w-4" />
+            <span>Agentes IA</span>
           </Link>
           <Link
             href="/metrics"
-            className="flex flex-col items-center justify-center text-xs text-muted-foreground hover:text-primary gap-1"
+            className="flex flex-col items-center justify-center text-[10px] text-muted-foreground hover:text-primary gap-0.5"
           >
-            <BarChart3 className="h-5 w-5" />
-            <span>Métricas</span>
+            <BarChart3 className="h-4 w-4" />
+            <span>Costos</span>
           </Link>
         </nav>
       </body>

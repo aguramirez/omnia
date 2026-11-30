@@ -21,6 +21,8 @@ import {
   Sliders,
   Send,
   HelpCircle,
+  UserPlus,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface ActiveCampaign {
@@ -51,10 +53,23 @@ export default function InstagramPage() {
   const [reels, setReels] = useState<ReelItem[]>([]);
   const [nextPostCampaign, setNextPostCampaign] = useState<ActiveCampaign | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<'reels' | 'stories' | 'guide'>('reels');
+  const [activeTab, setActiveTab] = useState<'reels' | 'welcome' | 'stories' | 'guide'>('reels');
   const [selectedReel, setSelectedReel] = useState<ReelItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  // Welcome automation states (Nuevos Seguidores & Primer Contacto)
+  const [welcomeEnabled, setWelcomeEnabled] = useState(true);
+  const [welcomeDmText, setWelcomeDmText] = useState(
+    '¡Hola! 👋 ¡Qué bueno tenerte por acá! Gracias por seguir mi perfil o escribirnos por primera vez. Para que aproveches al máximo mi contenido, acá tenés mis accesos directos:'
+  );
+  const [welcomeUseButtons, setWelcomeUseButtons] = useState(true);
+  const [welcomeBtn1Title, setWelcomeBtn1Title] = useState('🚀 Recursos Gratuitos');
+  const [welcomeBtn1Url, setWelcomeBtn1Url] = useState('https://agustindev.com/recursos');
+  const [welcomeBtn2Title, setWelcomeBtn2Title] = useState('📅 Agendar una Llamada');
+  const [welcomeBtn2Url, setWelcomeBtn2Url] = useState('https://agustindev.com/reservar');
+  const [savingWelcome, setSavingWelcome] = useState(false);
+  const [welcomeFeedback, setWelcomeFeedback] = useState<string | null>(null);
 
   // Form states for the selected Reel campaign
   const [keywords, setKeywords] = useState<string[]>(['info', 'link']);
@@ -122,7 +137,60 @@ export default function InstagramPage() {
 
     // Revalidación en segundo plano
     fetchReels();
+
+    // Cargar configuración de Bienvenida
+    fetch('/api/instagram/welcome')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.welcomeCampaign) {
+          const w = data.welcomeCampaign;
+          setWelcomeEnabled(w.isActive ?? true);
+          if (w.welcomeText) setWelcomeDmText(w.welcomeText);
+          if (w.useButtons !== undefined) setWelcomeUseButtons(w.useButtons);
+          if (w.button1Title) setWelcomeBtn1Title(w.button1Title);
+          if (w.button1Url) setWelcomeBtn1Url(w.button1Url);
+          if (w.button2Title) setWelcomeBtn2Title(w.button2Title);
+          if (w.button2Url) setWelcomeBtn2Url(w.button2Url);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleSaveWelcome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingWelcome(true);
+    setWelcomeFeedback(null);
+
+    try {
+      const res = await fetch('/api/instagram/welcome', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          welcomeCampaign: {
+            isActive: welcomeEnabled,
+            welcomeText: welcomeDmText,
+            useButtons: welcomeUseButtons,
+            button1Title: welcomeBtn1Title,
+            button1Url: welcomeBtn1Url,
+            button2Title: welcomeBtn2Title,
+            button2Url: welcomeBtn2Url,
+          },
+        }),
+      });
+
+      if (res.ok) {
+        setWelcomeFeedback('¡Secuencia de Bienvenida guardada exitosamente!');
+        setTimeout(() => setWelcomeFeedback(null), 4000);
+      } else {
+        const data = await res.json();
+        alert(data.error || 'Error al guardar');
+      }
+    } catch (err: any) {
+      alert(`Error de red: ${err.message}`);
+    } finally {
+      setSavingWelcome(false);
+    }
+  };
 
   const openReelConfig = (reel: ReelItem) => {
     setSelectedReel(reel);
@@ -304,10 +372,10 @@ export default function InstagramPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 border-t border-border/60 mt-6 pt-4">
+        <div className="flex items-center gap-2 border-t border-border/60 mt-6 pt-4 overflow-x-auto pb-1 sm:pb-0">
           <button
             onClick={() => setActiveTab('reels')}
-            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 flex-shrink-0 ${
               activeTab === 'reels'
                 ? 'bg-gradient-to-r from-pink-600 to-purple-600 text-white shadow-md shadow-pink-600/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
@@ -317,8 +385,19 @@ export default function InstagramPage() {
             Reels & Publicaciones
           </button>
           <button
+            onClick={() => setActiveTab('welcome')}
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 flex-shrink-0 ${
+              activeTab === 'welcome'
+                ? 'bg-gradient-to-r from-pink-600 to-purple-600 text-white shadow-md shadow-pink-600/20'
+                : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+            }`}
+          >
+            <UserPlus className="h-4 w-4" />
+            Nuevos Seguidores & Bienvenida
+          </button>
+          <button
             onClick={() => setActiveTab('stories')}
-            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 flex-shrink-0 ${
               activeTab === 'stories'
                 ? 'bg-gradient-to-r from-pink-600 to-purple-600 text-white shadow-md shadow-pink-600/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
@@ -329,7 +408,7 @@ export default function InstagramPage() {
           </button>
           <button
             onClick={() => setActiveTab('guide')}
-            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 flex-shrink-0 ${
               activeTab === 'guide'
                 ? 'bg-gradient-to-r from-pink-600 to-purple-600 text-white shadow-md shadow-pink-600/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
@@ -524,6 +603,154 @@ export default function InstagramPage() {
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: NUEVOS SEGUIDORES & BIENVENIDA */}
+      {activeTab === 'welcome' && (
+        <div className="space-y-6">
+          {/* Explicación de Políticas Oficiales de Meta (Anti-Spam & Ventana 24h) */}
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-950/15 p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 flex-shrink-0 mt-0.5">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-amber-300">
+                  ¿Cómo funciona el envío a Nuevos Seguidores en la API Oficial de Meta?
+                </h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Por estrictas políticas de privacidad y anti-spam de Meta (Instagram Graph API v21.0), <strong className="text-foreground">no es posible enviar DMs fríos masivos a usuarios que sólo tocan "Seguir"</strong> sin interactuar antes, ya que la ventana oficial de 24 horas requiere una acción del usuario (un mensaje directo, mención en historias o comentario) para crear el identificador <code className="text-amber-300 font-mono">IGSID</code>. Las aplicaciones que prometen "DMs fríos al instante de dar follow" utilizan herramientas ilegales no oficiales que provocan el baneo permanente de la cuenta.
+                </p>
+                <p className="text-xs text-amber-200/90 font-medium pt-1">
+                  💡 <strong>La Mejor Estrategia Oficial (ManyChat / Omnia):</strong> Configura este flujo de bienvenida para que se dispare automáticamente cuando un seguidor escribe su primer DM (ej: llamándolo desde tu Biografía o Historias con: <em>"Seguime y escribime REGALO por DM"</em>) o te menciona en sus historias.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Formulario de Configuración del Mensaje de Bienvenida */}
+          <form onSubmit={handleSaveWelcome} className="rounded-2xl bg-card border border-border p-6 space-y-6 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/80 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-pink-500/20 to-purple-500/20 border border-pink-500/30 flex items-center justify-center text-pink-400">
+                  <UserPlus className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-foreground">Mensaje de Bienvenida (Primer Contacto / Nuevo Seguidor)</h3>
+                  <p className="text-xs text-muted-foreground">
+                    Secuencia automática cuando alguien inicia conversación o solicita tu regalo de bienvenida
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-semibold text-muted-foreground">
+                  {welcomeEnabled ? '🟢 Activado' : '⚪ Pausado'}
+                </span>
+                <label className="relative inline-flex items-center cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={welcomeEnabled}
+                    onChange={(e) => setWelcomeEnabled(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-secondary peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-gradient-to-r peer-checked:from-pink-600 peer-checked:to-purple-600" />
+                </label>
+              </div>
+            </div>
+
+            {/* Notificación de guardado */}
+            {welcomeFeedback && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{welcomeFeedback}</span>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold text-foreground flex items-center justify-between">
+                <span>Texto del Mensaje Privado (DM) de Bienvenida:</span>
+                <span className="text-[11px] text-muted-foreground">Variables admitidas: enlaces, emojis</span>
+              </label>
+              <textarea
+                rows={4}
+                value={welcomeDmText}
+                onChange={(e) => setWelcomeDmText(e.target.value)}
+                placeholder="Escribe el mensaje que recibirá el usuario..."
+                className="w-full text-xs bg-background border border-border rounded-xl p-3.5 text-foreground focus:outline-none focus:border-pink-500 leading-relaxed font-sans"
+              />
+            </div>
+
+            {/* Botones Interactivos en el DM */}
+            <div className="p-4 rounded-2xl bg-secondary/30 border border-border/80 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-purple-400" />
+                  <span className="text-xs font-bold text-foreground">
+                    Botones Interactivos en el DM (Plantilla Genérica de Instagram)
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={welcomeUseButtons}
+                  onChange={(e) => setWelcomeUseButtons(e.target.checked)}
+                  className="h-4 w-4 rounded border-border accent-purple-600 cursor-pointer"
+                />
+              </div>
+
+              {welcomeUseButtons && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                  <div className="space-y-1.5 p-3 rounded-xl bg-background border border-border">
+                    <span className="text-[11px] font-bold text-pink-400">Botón 1 (Principal)</span>
+                    <input
+                      type="text"
+                      placeholder="Título del Botón (ej: 🚀 Recursos Gratuitos)"
+                      value={welcomeBtn1Title}
+                      onChange={(e) => setWelcomeBtn1Title(e.target.value)}
+                      className="w-full bg-secondary/50 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-pink-500"
+                    />
+                    <input
+                      type="url"
+                      placeholder="URL de Destino (https://...)"
+                      value={welcomeBtn1Url}
+                      onChange={(e) => setWelcomeBtn1Url(e.target.value)}
+                      className="w-full bg-secondary/50 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-pink-500 font-mono text-[11px]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5 p-3 rounded-xl bg-background border border-border">
+                    <span className="text-[11px] font-bold text-purple-400">Botón 2 (Secundario)</span>
+                    <input
+                      type="text"
+                      placeholder="Título del Botón (ej: 📅 Agendar Llamada)"
+                      value={welcomeBtn2Title}
+                      onChange={(e) => setWelcomeBtn2Title(e.target.value)}
+                      className="w-full bg-secondary/50 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-pink-500"
+                    />
+                    <input
+                      type="url"
+                      placeholder="URL de Destino (https://...)"
+                      value={welcomeBtn2Url}
+                      onChange={(e) => setWelcomeBtn2Url(e.target.value)}
+                      className="w-full bg-secondary/50 border border-border rounded-lg px-2.5 py-1.5 text-xs text-foreground focus:outline-none focus:border-pink-500 font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="submit"
+                disabled={savingWelcome}
+                className="px-6 py-2.5 rounded-xl text-xs font-bold bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 text-white shadow-md shadow-pink-900/20 disabled:opacity-50 transition-all flex items-center gap-2"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{savingWelcome ? 'Guardando...' : 'Guardar Secuencia de Bienvenida'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
