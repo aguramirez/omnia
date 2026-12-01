@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 import { sendInstagramDirectMessage } from '@/lib/instagram';
+import { sendTikTokDirectMessage } from '@/lib/tiktok';
 import { basePrisma } from '@/lib/prisma';
 
 export async function POST(request: Request) {
@@ -149,6 +150,32 @@ export async function POST(request: Request) {
       });
 
       platformMsgId = igResult?.message_id;
+
+      await basePrisma.message.update({
+        where: { id: messageRecord.id },
+        data: {
+          platformMessageId: platformMsgId,
+          deliveryStatus: 'delivered',
+        },
+      });
+
+      await basePrisma.conversation.update({
+        where: { id: conversation.id },
+        data: { lastActivityAt: new Date() },
+      });
+    } else if (conversation.channel === 'TIKTOK') {
+      const ttConvId = (contact?.customAttributes as any)?.tiktokConversationId;
+      const ttRecipient = (contact?.customAttributes as any)?.tiktokOpenId || contact?.tiktokUsername || to;
+      console.log(`📤 Despachando mensaje saliente a TikTok ${ttRecipient}...`);
+
+      const ttResult = await sendTikTokDirectMessage({
+        recipientId: ttRecipient,
+        conversationId: ttConvId,
+        message: text,
+        tenantId: tenant.id,
+      });
+
+      platformMsgId = ttResult?.message_id;
 
       await basePrisma.message.update({
         where: { id: messageRecord.id },

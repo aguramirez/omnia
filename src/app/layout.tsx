@@ -12,6 +12,8 @@ import {
   Instagram,
   Users,
   Brain,
+  Plug,
+  Video,
 } from 'lucide-react';
 
 export const metadata: Metadata = {
@@ -68,6 +70,20 @@ export default function RootLayout({
             >
               <Instagram className="h-4 w-4 text-pink-500" />
               Instagram OpenReply
+            </Link>
+            <Link
+              href="/tiktok"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-muted text-foreground transition-colors"
+            >
+              <Video className="h-4 w-4 text-[#25f4ee]" />
+              TikTok Business
+            </Link>
+            <Link
+              href="/channels"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium hover:bg-muted text-foreground transition-colors"
+            >
+              <Plug className="h-4 w-4 text-emerald-400" />
+              Conectar Canales
             </Link>
             <Link
               href="/ai-agents"

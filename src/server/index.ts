@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { basePrisma } from '../lib/prisma';
 import { replyToInstagramComment, sendInstagramOpenReplyDM, likeInstagramComment } from '../lib/instagram';
+import { replyToTikTokComment, sendTikTokDirectMessage } from '../lib/tiktok';
 import { encryptCredential } from '../lib/crypto';
 import {
   webhooksInboundQueue,
@@ -649,13 +650,166 @@ fastify.get('/webhooks/tiktok', async (request, reply) => {
 });
 
 fastify.post('/webhooks/tiktok', async (request, reply) => {
-  const payload = request.body;
+  const payload = request.body as any;
+  console.log('🔔 [WEBHOOK TIKTOK] Evento recibido en /webhooks/tiktok');
 
-  await webhooksInboundQueue.add('process-tiktok-message', {
-    platform: 'tiktok',
-    payload,
-    receivedAt: new Date().toISOString(),
-  });
+  // Challenge verification via POST (algunos endpoints de TikTok envían challenge en JSON)
+  if (payload?.challenge) {
+    return reply.status(200).send({ challenge: payload.challenge });
+  }
+
+  try {
+    const tenant = await basePrisma.tenant.findFirst({
+      where: { slug: 'agustin-ramirez' },
+    });
+
+    if (tenant) {
+      const eventType = payload?.event || payload?.type || '';
+      const content = typeof payload?.content === 'string' ? JSON.parse(payload.content) : payload?.content || payload;
+
+      // Caso 1: Mensaje Directo Entrante en TikTok Business Messaging
+      if (eventType === 'im_receive_msg' || eventType === 'receive_message' || content?.text?.body || content?.message) {
+        const senderOpenId = content?.from || content?.sender?.open_id || payload?.user_openid || `tt_${Date.now()}`;
+        const tiktokConvId = content?.conversation_id || senderOpenId;
+        const senderName = content?.sender?.display_name || content?.from_user || `TikTok (${String(senderOpenId).slice(-4)})`;
+        const textBody = content?.text?.body || content?.message?.text || 'Mensaje multimedia de TikTok';
+        const msgId = content?.message_id || `tt_in_${Date.now()}`;
+
+        let contact = await basePrisma.contact.findFirst({
+          where: {
+            tenantId: tenant.id,
+            OR: [
+              { tiktokUsername: senderOpenId },
+              { customAttributes: { path: ['tiktokOpenId'], equals: senderOpenId } },
+            ],
+          },
+        });
+
+        if (!contact) {
+          contact = await basePrisma.contact.create({
+            data: {
+              tenantId: tenant.id,
+              firstName: senderName,
+              tiktokUsername: senderName,
+              sourceOrigin: 'TikTok DM Directo',
+              customAttributes: {
+                tiktokOpenId: senderOpenId,
+                tiktokConversationId: tiktokConvId,
+              },
+            },
+          });
+        }
+
+        let conversation = await basePrisma.conversation.findFirst({
+          where: { tenantId: tenant.id, contactId: contact.id, channel: 'TIKTOK' },
+        });
+
+        const isNewConversation = !conversation;
+        if (!conversation) {
+          conversation = await basePrisma.conversation.create({
+            data: {
+              tenantId: tenant.id,
+              contactId: contact.id,
+              channel: 'TIKTOK',
+              status: 'OPEN',
+              lastActivityAt: new Date(),
+            },
+          });
+        }
+
+        const savedMessage = await basePrisma.message.create({
+          data: {
+            conversationId: conversation.id,
+            direction: 'INBOUND',
+            senderType: 'CONTACT',
+            content: textBody,
+            platformMessageId: msgId,
+            deliveryStatus: 'delivered',
+          },
+        });
+
+        await basePrisma.conversation.update({
+          where: { id: conversation.id },
+          data: { lastActivityAt: new Date() },
+        });
+
+        if (io) {
+          io.emit('new_message', {
+            conversationId: conversation.id,
+            message: savedMessage,
+          });
+        }
+
+        // Si es primera conversación y hay campaña de bienvenida de TikTok activa
+        if (isNewConversation) {
+          const welcomeFlow = await basePrisma.flowDefinition.findFirst({
+            where: { tenantId: tenant.id, channel: 'TIKTOK', triggerType: 'WELCOME', isActive: true },
+          });
+          const welcomeText = (welcomeFlow?.triggerData as any)?.welcomeText;
+          if (welcomeText) {
+            try {
+              await sendTikTokDirectMessage({
+                recipientId: senderOpenId,
+                conversationId: tiktokConvId,
+                message: welcomeText,
+                tenantId: tenant.id,
+              });
+            } catch (e) {
+              console.warn('Advertencia enviando bienvenida TikTok:', e);
+            }
+          }
+        }
+      }
+
+      // Caso 2: Comentario en Video de TikTok (Automatización por palabra clave)
+      if (eventType === 'comment.update' || eventType === 'video_comment' || content?.comment_id) {
+        const videoId = content?.video_id;
+        const commentId = content?.comment_id;
+        const commentText = (content?.text || '').trim();
+
+        if (videoId && commentId && commentText) {
+          const campaigns = await basePrisma.flowDefinition.findMany({
+            where: { tenantId: tenant.id, channel: 'TIKTOK', triggerType: 'REEL_COMMENT', isActive: true },
+          });
+
+          for (const camp of campaigns) {
+            const data = camp.triggerData as any;
+            const keywords: string[] = data?.keywords || [];
+            const matchesVideo = !data?.videoId || data.videoId === videoId;
+            const matchesKeyword =
+              keywords.length === 0 ||
+              keywords.some((kw) => commentText.toLowerCase().includes(kw.toLowerCase()));
+
+            if (matchesVideo && matchesKeyword) {
+              const replies: string[] = data?.publicReplies || [];
+              if (replies.length > 0) {
+                const chosen = replies[Math.floor(Math.random() * replies.length)];
+                await replyToTikTokComment({
+                  videoId,
+                  commentId,
+                  text: chosen,
+                  tenantId: tenant.id,
+                });
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Error procesando webhook de TikTok:', err);
+  }
+
+  try {
+    await webhooksInboundQueue.add('process-tiktok-message', {
+      platform: 'tiktok',
+      payload,
+      receivedAt: new Date().toISOString(),
+    });
+  } catch {
+    // BullMQ fallback en desarrollo local
+  }
 
   return reply.status(200).send({ received: true });
 });

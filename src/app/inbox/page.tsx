@@ -242,9 +242,16 @@ export default function InboxPage() {
     if (!inputText.trim() || isSending) return;
 
     const messageText = inputText;
-    const targetRecipient = currentChat?.channel === 'INSTAGRAM'
-      ? ((currentChat?.contact?.customAttributes as any)?.igsid || currentChat?.contact?.instagramHandle || 'usuario_instagram')
-      : (currentChat?.contact?.phone || '5493885056441');
+    const targetRecipient =
+      currentChat?.channel === 'INSTAGRAM'
+        ? (currentChat?.contact?.customAttributes as any)?.igsid ||
+          currentChat?.contact?.instagramHandle ||
+          'usuario_instagram'
+        : currentChat?.channel === 'TIKTOK'
+        ? (currentChat?.contact?.customAttributes as any)?.tiktokOpenId ||
+          currentChat?.contact?.tiktokUsername ||
+          'usuario_tiktok'
+        : currentChat?.contact?.phone || '5493885056441';
 
     setInputText('');
     setIsSending(true);
