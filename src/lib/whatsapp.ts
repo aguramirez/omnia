@@ -1,5 +1,6 @@
 import { basePrisma } from './prisma';
 import { decryptCredential } from './crypto';
+import { parseMetaApiError } from './meta-errors';
 
 interface SendWhatsAppMessageParams {
   to: string; // E.164 phone number, e.g. "5493885056441"
@@ -62,8 +63,7 @@ export async function sendWhatsAppMessage({
   const data = await response.json();
 
   if (!response.ok) {
-    console.error('Meta Cloud API Error:', data);
-    throw new Error(data.error?.message || 'Error sending WhatsApp message');
+    throw parseMetaApiError(data, 'WHATSAPP');
   }
 
   return data;

@@ -2,9 +2,13 @@ import { NextResponse } from 'next/server';
 import { sendWhatsAppMessage } from '@/lib/whatsapp';
 import { sendInstagramDirectMessage } from '@/lib/instagram';
 import { sendTikTokDirectMessage } from '@/lib/tiktok';
+import { PlatformSendError } from '@/lib/meta-errors';
 import { basePrisma } from '@/lib/prisma';
 
 export async function POST(request: Request) {
+  let createdMessageId: string | null = null;
+  let activeChannel = 'WHATSAPP';
+
   try {
     const { conversationId, to, text, channel = 'WHATSAPP' } = await request.json();
 
@@ -125,6 +129,8 @@ export async function POST(request: Request) {
       }
     }
 
+    activeChannel = conversation.channel || channel;
+
     // 2. Guardar mensaje saliente en Neon
     const messageRecord = await basePrisma.message.create({
       data: {
@@ -135,6 +141,7 @@ export async function POST(request: Request) {
         deliveryStatus: 'sending',
       },
     });
+    createdMessageId = messageRecord.id;
 
     let platformMsgId = null;
 
@@ -239,9 +246,54 @@ export async function POST(request: Request) {
       platformMessageId: platformMsgId,
     });
   } catch (error: any) {
-    console.error('Error al despachar mensaje:', error);
+    // Si ya se había creado el registro en DB, marcarlo como "failed" con el motivo claro
+    if (createdMessageId) {
+      const failureReason =
+        error instanceof PlatformSendError
+          ? `${error.userTitle}: ${error.userMessage}`
+          : error?.message || 'Error al despachar mensaje';
+
+      await basePrisma.message
+        .update({
+          where: { id: createdMessageId },
+          data: {
+            deliveryStatus: 'failed',
+            errorDetails: failureReason,
+          },
+        })
+        .catch(() => {});
+    }
+
+    if (error instanceof PlatformSendError) {
+      const codeTag =
+        error.metaCode !== undefined
+          ? `Meta ${error.metaCode}${error.metaSubcode ? `/${error.metaSubcode}` : ''}`
+          : 'API';
+      console.warn(
+        `⚠️ [SEND ${error.channel}] ${error.errorCode} (${codeTag}): ${error.userTitle} — ${error.rawMessage || error.userMessage}`
+      );
+
+      return NextResponse.json(
+        {
+          error: error.userMessage,
+          errorTitle: error.userTitle,
+          errorCode: error.errorCode,
+          channel: error.channel,
+          metaCode: error.metaCode,
+          metaSubcode: error.metaSubcode,
+          technicalDetails: error.rawMessage,
+        },
+        { status: error.httpStatus }
+      );
+    }
+
+    console.error(`❌ [SEND ${activeChannel}] Error inesperado:`, error?.message || error);
     return NextResponse.json(
-      { error: error.message || 'Error interno al enviar mensaje' },
+      {
+        error: error?.message || 'Ocurrió un error interno inesperado al enviar el mensaje.',
+        errorTitle: 'No se pudo enviar el mensaje',
+        errorCode: 'PLATFORM_ERROR',
+      },
       { status: 500 }
     );
   }

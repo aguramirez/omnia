@@ -1,5 +1,6 @@
 import { basePrisma } from './prisma';
 import { decryptCredential } from './crypto';
+import { parseMetaApiError } from './meta-errors';
 
 export interface InstagramReel {
   id: string;
@@ -208,8 +209,7 @@ export async function sendInstagramOpenReplyDM({
 
   const data = await response.json();
   if (!response.ok) {
-    console.error('Meta Instagram API Error (OpenReply DM):', data);
-    throw new Error(data.error?.message || 'Error al enviar DM OpenReply en Instagram');
+    throw parseMetaApiError(data, 'INSTAGRAM');
   }
 
   return data;
@@ -281,8 +281,7 @@ export async function sendInstagramDirectMessage({
 
   const data = await response.json();
   if (!response.ok) {
-    console.error('Meta Instagram API Error (Direct Message):', data);
-    throw new Error(data.error?.message || 'Error al enviar mensaje directo de Instagram');
+    throw parseMetaApiError(data, 'INSTAGRAM');
   }
 
   return data;

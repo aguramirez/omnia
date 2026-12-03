@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import Link from 'next/link';
 import { io as socketIO, Socket } from 'socket.io-client';
 import {
   MessageSquare,
@@ -21,6 +22,9 @@ import {
   ShieldCheck,
   Volume2,
   VolumeX,
+  AlertTriangle,
+  AlertCircle,
+  X,
 } from 'lucide-react';
 
 interface DBMessage {
@@ -30,6 +34,14 @@ interface DBMessage {
   content: string;
   createdAt: string;
   deliveryStatus: string;
+  errorDetails?: string | null;
+}
+
+interface SendErrorBanner {
+  title: string;
+  message: string;
+  code?: string;
+  channel?: string;
 }
 
 interface DBConversation {
@@ -58,6 +70,7 @@ export default function InboxPage() {
   const [socketConnected, setSocketConnected] = useState(false);
   const [contactTyping, setContactTyping] = useState<Record<string, boolean>>({});
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [sendError, setSendError] = useState<SendErrorBanner | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<Socket | null>(null);
@@ -229,6 +242,7 @@ export default function InboxPage() {
   };
 
   useEffect(() => {
+    setSendError(null);
     scrollToBottom('auto');
   }, [selectedId]);
 
@@ -253,6 +267,7 @@ export default function InboxPage() {
           'usuario_tiktok'
         : currentChat?.contact?.phone || '5493885056441';
 
+    setSendError(null);
     setInputText('');
     setIsSending(true);
 
@@ -270,10 +285,24 @@ export default function InboxPage() {
 
       const data = await res.json();
       if (!res.ok) {
-        alert(`Error enviando mensaje: ${data.error}`);
+        // Restaurar el borrador para que el operador no pierda el texto escrito
+        setInputText(messageText);
+        setSendError({
+          title: data.errorTitle || 'No se pudo enviar el mensaje',
+          message: data.error || 'Error rechazado por la red social.',
+          code: data.errorCode,
+          channel: data.channel || currentChat?.channel,
+        });
+        // Refrescar para mostrar estado actualizado
+        fetchConversations();
       }
     } catch (err: any) {
-      alert(`Error de conexión: ${err.message}`);
+      setInputText(messageText);
+      setSendError({
+        title: 'Error de conexión con el servidor',
+        message: err.message || 'No se pudo contactar con el servidor de Omnia.',
+        code: 'NETWORK_ERROR',
+      });
     } finally {
       setIsSending(false);
     }
@@ -355,6 +384,30 @@ export default function InboxPage() {
   // ¿El chat actual está pendiente de respuesta?
   const currentChatLastMsg = currentChat?.messages?.[currentChat?.messages.length - 1];
   const isCurrentChatUnreplied = !!currentChatLastMsg && currentChatLastMsg.direction === 'INBOUND';
+
+  // Cálculo real de ventana de conversación (24h en Meta / 48h en TikTok) desde el último mensaje INBOUND
+  const windowLimitHours = channel === 'TIKTOK' ? 48 : 24;
+  const lastInboundMsg = currentChat?.messages
+    ? [...currentChat.messages].reverse().find((m) => m.direction === 'INBOUND')
+    : undefined;
+
+  let isWindowExpired = false;
+  let windowLabel = `Ventana ${windowLimitHours}h Activa`;
+  if (lastInboundMsg) {
+    const elapsedMs = Date.now() - new Date(lastInboundMsg.createdAt).getTime();
+    const elapsedHours = elapsedMs / (1000 * 60 * 60);
+    if (elapsedHours >= windowLimitHours) {
+      isWindowExpired = true;
+      const daysAgo = Math.floor(elapsedHours / 24);
+      windowLabel =
+        daysAgo >= 1
+          ? `Ventana ${windowLimitHours}h Vencida (hace ${daysAgo}d)`
+          : `Ventana ${windowLimitHours}h Vencida`;
+    } else {
+      const remainingHours = Math.max(1, Math.ceil(windowLimitHours - elapsedHours));
+      windowLabel = `Ventana ${windowLimitHours}h Activa (${remainingHours}h)`;
+    }
+  }
 
   return (
     <div className="flex-1 flex h-[calc(100vh-4rem)] md:h-screen max-h-screen overflow-hidden">
@@ -542,9 +595,24 @@ export default function InboxPage() {
               {isCurrentlyTyping ? 'Detener Animación' : 'Simular "Escribiendo..."'}
             </button>
 
-            <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-muted text-muted-foreground">
-              <Clock className="h-3.5 w-3.5" />
-              <span>Ventana 24h Activa</span>
+            <div
+              className={`hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${
+                isWindowExpired
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                  : 'bg-muted text-muted-foreground border-transparent'
+              }`}
+              title={
+                isWindowExpired
+                  ? `Pasaron más de ${windowLimitHours} horas desde el último mensaje del cliente. Meta restringe el envío de mensajes libres hasta que el cliente vuelva a escribir.`
+                  : `Podés enviar mensajes libres dentro de la ventana oficial de ${windowLimitHours}h.`
+              }
+            >
+              {isWindowExpired ? (
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+              ) : (
+                <Clock className="h-3.5 w-3.5" />
+              )}
+              <span>{windowLabel}</span>
             </div>
           </div>
         </div>
@@ -578,13 +646,22 @@ export default function InboxPage() {
                         minute: '2-digit',
                       })}
                     </span>
-                    {isOutbound && (
-                      <CheckCheck
-                        className={`h-3.5 w-3.5 ${
-                          msg.deliveryStatus === 'read' ? 'text-sky-300' : 'text-white/70'
-                        }`}
-                      />
-                    )}
+                    {isOutbound &&
+                      (msg.deliveryStatus === 'failed' ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-rose-300 font-semibold"
+                          title={msg.errorDetails || 'Error al entregar el mensaje'}
+                        >
+                          <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                          <span>No enviado</span>
+                        </span>
+                      ) : (
+                        <CheckCheck
+                          className={`h-3.5 w-3.5 ${
+                            msg.deliveryStatus === 'read' ? 'text-sky-300' : 'text-white/70'
+                          }`}
+                        />
+                      ))}
                   </div>
                 </div>
               </div>
@@ -606,6 +683,67 @@ export default function InboxPage() {
           {/* Ancla para el scroll automático */}
           <div ref={messagesEndRef} />
         </div>
+
+        {/* Banner de Aviso de Ventana Vencida o Error de Envío */}
+        {sendError ? (
+          <div className="px-4 py-3 bg-rose-950/60 border-t border-rose-500/40 flex items-start justify-between gap-3 flex-shrink-0 animate-in fade-in duration-200">
+            <div className="flex items-start gap-2.5 text-xs">
+              <AlertCircle className="h-4 w-4 text-rose-400 flex-shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold text-rose-200">{sendError.title}</p>
+                <p className="text-rose-200/85 leading-relaxed">{sendError.message}</p>
+                <div className="flex items-center gap-3 pt-1">
+                  {sendError.code === 'TOKEN_EXPIRED' && (
+                    <Link
+                      href="/channels"
+                      className="text-[11px] font-bold underline text-amber-300 hover:text-amber-200"
+                    >
+                      Ir a Conectar Canales →
+                    </Link>
+                  )}
+                  {sendError.code === 'WINDOW_EXPIRED' && sendError.channel === 'WHATSAPP' && (
+                    <Link
+                      href="/broadcasts"
+                      className="text-[11px] font-bold underline text-emerald-300 hover:text-emerald-200"
+                    >
+                      Enviar Plantilla Aprobada →
+                    </Link>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSendError(null)}
+              className="p-1 text-rose-300 hover:text-white rounded-lg hover:bg-rose-500/20"
+              title="Cerrar aviso"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : isWindowExpired ? (
+          <div className="px-4 py-2.5 bg-amber-950/40 border-t border-amber-500/30 flex items-center justify-between gap-3 flex-shrink-0">
+            <div className="flex items-center gap-2 text-xs text-amber-200/90">
+              <AlertTriangle className="h-4 w-4 text-amber-400 flex-shrink-0" />
+              <span>
+                <strong>Ventana de {windowLimitHours}h vencida:</strong>{' '}
+                {channel === 'INSTAGRAM'
+                  ? 'Meta bloquea los DMs libres cuando pasan más de 24h sin respuesta del cliente. Se reabrirá apenas te vuelva a escribir.'
+                  : channel === 'WHATSAPP'
+                  ? 'Pasaron más de 24h desde el último mensaje del cliente. Para retomar contacto usá una Plantilla Aprobada en Envíos Masivos.'
+                  : 'Pasaron más de 48h desde el último mensaje del usuario en TikTok.'}
+              </span>
+            </div>
+            {channel === 'WHATSAPP' && (
+              <Link
+                href="/broadcasts"
+                className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 flex-shrink-0"
+              >
+                Usar Plantilla
+              </Link>
+            )}
+          </div>
+        ) : null}
 
         {/* Input Bar fijado abajo */}
         <form
